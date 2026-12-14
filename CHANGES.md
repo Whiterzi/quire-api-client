@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.11 — 2026-12-14
+
+- **Fix: only `invalid_grant` revokes** — `QuireClient` treated any 4xx from `/oauth/token` as a dead grant: it called `onAuthRevoked` and threw `QuireAuthRevokedError`. Quire also answers `400` for `invalid_client` (the app's own credentials) and for `server_error`, and while the caller's IP is blocked its front end serves an HTML `403`. On Dec 13 2026 such a block made quire-mcp drop the stored tokens of every user who called in meanwhile (zkoss/boeneo#26416). Now only `invalid_grant` revokes. Any other failure is rethrown as `QuireTokenRefreshError` with the tokens kept, and a 4xx among them is logged through `logger.warn`.
+    - `QuireTokenRefreshError` carries `oauthError`, the `error` code of Quire's JSON body (undefined when the body isn't one), and its message includes it: `Quire token refresh failed: 400 invalid_grant`. The `refreshTokens` helper fills it in.
+    - A custom `refreshTokens` callback must pass the code too, `new QuireTokenRefreshError(status, error)`, to keep revoking dead grants: a failure without it never revokes.
+    - Nothing changes on the wire.
+
 ## 1.2.10 — 2026-12-09
 
 Follows the **Dec 7** and **Dec 9 2026** server releases. A new method; nothing changes on the wire for existing calls.
