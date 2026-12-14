@@ -74,8 +74,10 @@ export interface QuireClientOptions {
   /**
    * Refresh callback the consumer wires up. Receives the current refresh
    * token, returns the new token bundle. Should throw `QuireTokenRefreshError`
-   * (with the HTTP status) on failure so the client can distinguish dead
-   * grants (4xx → `QuireAuthRevokedError`) from transient outages (5xx).
+   * on failure, with the HTTP status and Quire's OAuth `error` code (the
+   * package's `refreshTokens` helper does both). Only `invalid_grant` is a
+   * dead grant (→ `onAuthRevoked` + `QuireAuthRevokedError`); any other
+   * failure is rethrown with the tokens kept.
    *
    * If omitted, the client never auto-refreshes — useful for short-lived
    * scripts that don't need rotation.
@@ -83,7 +85,7 @@ export interface QuireClientOptions {
   refreshTokens?: RefreshTokensFn;
   /** Persist rotated tokens. Called whenever `refreshTokens` succeeds. */
   onTokenRefresh?: OnTokenRefresh;
-  /** Wipe local state. Called when the refresh token is dead (4xx). */
+  /** Wipe local state. Called when the grant is dead (refresh says `invalid_grant`, or the API still 401s after a refresh). */
   onAuthRevoked?: OnAuthRevoked;
   /** Optional structured logger. Defaults to silent. */
   logger?: QuireLogger;
@@ -476,11 +478,15 @@ export class QuireClient {
   // Internal helpers
   // -----------------------------------------------------------------------
 
-  // Refresh with revocation awareness: a 4xx from Quire's /oauth/token
-  // means the refresh token is dead (user revoked the app, admin
-  // disconnected, etc.), so wipe local state via onAuthRevoked and surface
-  // a user-facing reconnect error. 5xx / network failures are transient —
-  // rethrow without wiping so a retry can recover.
+  // Refresh with revocation awareness. Only an OAuth `invalid_grant` from
+  // Quire's /oauth/token means the refresh token is dead (user revoked the
+  // app, admin disconnected, etc.), so only that wipes local state via
+  // onAuthRevoked and surfaces a user-facing reconnect error. Anything
+  // else is rethrown with the tokens kept, so a later call can recover:
+  // 5xx and network failures, `invalid_client` / `server_error` (both sent
+  // as 400), and 4xx that aren't OAuth errors at all, like the HTML 403
+  // served while the caller's IP is blocked. Treating every 4xx as dead
+  // once wiped every user's tokens during such a block.
   private async tryRefresh(): Promise<void> {
     if (!this.refreshTokensFn) {
       // No refresh wired up — surface as revoked so the caller prompts a
@@ -492,13 +498,17 @@ export class QuireClient {
       this.tokens = await this.refreshTokensFn(this.tokens.refreshToken);
       await this.onTokenRefresh?.(this.tokens);
     } catch (err) {
-      if (
-        err instanceof QuireTokenRefreshError &&
-        err.status >= 400 &&
-        err.status < 500
-      ) {
-        await this.onAuthRevoked?.();
-        throw new QuireAuthRevokedError();
+      if (err instanceof QuireTokenRefreshError) {
+        if (err.oauthError === "invalid_grant") {
+          await this.onAuthRevoked?.();
+          throw new QuireAuthRevokedError();
+        }
+        if (err.status >= 400 && err.status < 500) {
+          this.logger.warn?.("quire token refresh rejected; tokens kept", {
+            status: err.status,
+            oauthError: err.oauthError ?? null,
+          });
+        }
       }
       throw err;
     }

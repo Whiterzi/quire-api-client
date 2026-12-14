@@ -78,8 +78,9 @@ export async function exchangeCode(
 
 /**
  * Refresh a Quire access token using a refresh token. Throws
- * `QuireTokenRefreshError` (with the HTTP status) on failure so callers
- * can distinguish dead grants (4xx) from transient outages (5xx).
+ * `QuireTokenRefreshError` on failure, with the HTTP status and the OAuth
+ * `error` code when Quire's body has one, so callers can tell a dead grant
+ * (`invalid_grant`) from everything else.
  */
 export async function refreshTokens(
   options: RefreshTokensOptions,
@@ -103,10 +104,22 @@ export async function refreshTokens(
   );
 
   if (!res.ok) {
-    throw new QuireTokenRefreshError(res.status);
+    throw new QuireTokenRefreshError(res.status, await readOAuthError(res));
   }
 
   return parseTokenResponse(res);
+}
+
+// The RFC 6749 §5.2 `error` code of a failed token request, or undefined
+// when the body isn't an OAuth error (e.g. an HTML page from the front end).
+async function readOAuthError(res: Response): Promise<string | undefined> {
+  try {
+    const data: unknown = JSON.parse(await res.text());
+    const error = (data as { error?: unknown } | null)?.error;
+    return typeof error === "string" ? error : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function parseTokenResponse(res: Response): Promise<QuireTokens> {

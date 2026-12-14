@@ -383,7 +383,7 @@ const { emojis } = await client.getComment(commentOid);
 | Class | Thrown when |
 |---|---|
 | `QuireAuthRevokedError` | The user's grant was revoked or expired past the refresh window. The caller should clear stored tokens and prompt the user to re-authorize. |
-| `QuireTokenRefreshError` | A token refresh failed with a specific HTTP status. 4xx → grant is dead (the client converts these to `QuireAuthRevokedError` automatically); 5xx → transient, callers may retry. |
+| `QuireTokenRefreshError` | A token refresh failed. Carries the HTTP `status` and, when Quire's body is an OAuth error, its `oauthError` code. Only `invalid_grant` means the grant is dead: the client converts that to `QuireAuthRevokedError` automatically and calls `onAuthRevoked`. Anything else (5xx, `invalid_client`, `server_error`, a non-OAuth 4xx such as an HTML 403) is rethrown with the stored tokens kept, so callers may retry. A custom `refreshTokens` callback should pass the `error` code too: one that throws without it never revokes. |
 | `Error` (with formatted message) | Any other Quire API failure — body is run through `formatQuireError` so it stays compact and consumer-friendly. |
 
 Since the Sep 21 2026 server release the HTTP status carries the category and the JSON body's `code` the specific cause. `formatQuireError` maps them to distinct messages, because the recovery differs:

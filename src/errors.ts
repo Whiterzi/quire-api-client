@@ -248,12 +248,22 @@ export class QuireAuthRevokedError extends Error {
 
 // Thrown by the package's `refreshTokens` helper, and by any consumer-
 // supplied `refreshTokens` callback, when Quire's `/oauth/token` endpoint
-// rejects the request. Typed so callers can tell "tokens are dead" (4xx)
-// apart from a transient outage (5xx / network) — `QuireClient` uses the
-// distinction to decide whether to wipe the user's stored tokens.
+// rejects the request. `oauthError` is the RFC 6749 §5.2 `error` code from
+// Quire's JSON body, when the body is one. Only `invalid_grant` means the
+// refresh token itself is dead (the user revoked the app, or the grant is
+// gone), and only that makes `QuireClient` wipe the user's stored tokens.
+// Every other failure keeps them: a 5xx or network error, `invalid_client`
+// (the app's own credentials, so every user at once), `server_error`
+// (which Quire sends with a 400), and a body that isn't an OAuth error at
+// all, such as the HTML 403 page served when the caller's IP is blocked.
 export class QuireTokenRefreshError extends Error {
-  constructor(public readonly status: number) {
-    super(`Quire token refresh failed: ${status}`);
+  constructor(
+    public readonly status: number,
+    public readonly oauthError?: string,
+  ) {
+    super(
+      `Quire token refresh failed: ${status}${oauthError ? ` ${oauthError}` : ""}`,
+    );
     this.name = "QuireTokenRefreshError";
   }
 }

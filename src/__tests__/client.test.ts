@@ -89,9 +89,9 @@ describe("QuireClient auth handling", () => {
     expect(retryHeaders.Authorization).toBe("Bearer new-access");
   });
 
-  it("revokes + throws QuireAuthRevokedError when refresh returns 4xx", async () => {
+  it("revokes + throws QuireAuthRevokedError when refresh says invalid_grant", async () => {
     fetchMock.mockResolvedValueOnce(htmlResponse(401));
-    refreshTokens.mockRejectedValueOnce(new QuireTokenRefreshError(401));
+    refreshTokens.mockRejectedValueOnce(new QuireTokenRefreshError(400, "invalid_grant"));
 
     await expect(mkClient().getMe()).rejects.toBeInstanceOf(QuireAuthRevokedError);
 
@@ -117,8 +117,8 @@ describe("QuireClient auth handling", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("revokes on a near-expiry preemptive refresh 4xx without hitting the API", async () => {
-    refreshTokens.mockRejectedValueOnce(new QuireTokenRefreshError(400));
+  it("revokes on a near-expiry preemptive refresh invalid_grant without hitting the API", async () => {
+    refreshTokens.mockRejectedValueOnce(new QuireTokenRefreshError(400, "invalid_grant"));
 
     await expect(mkClient(mkTokens(NEAR_EXPIRY)).getMe()).rejects.toBeInstanceOf(
       QuireAuthRevokedError,
@@ -136,6 +136,37 @@ describe("QuireClient auth handling", () => {
     );
 
     expect(onAuthRevoked).not.toHaveBeenCalled();
+  });
+
+  // A 4xx that isn't `invalid_grant` says nothing about the user's grant:
+  // the HTML 403 of a blocked IP, the app's own credentials
+  // (`invalid_client`), or Quire's `server_error`, which it sends as 400.
+  it.each([
+    ["an HTML 403 (blocked IP)", new QuireTokenRefreshError(403)],
+    ["invalid_client", new QuireTokenRefreshError(400, "invalid_client")],
+    ["server_error sent as 400", new QuireTokenRefreshError(400, "server_error")],
+  ])("keeps the tokens when refresh fails with %s", async (_label, err) => {
+    const warn = vi.fn();
+    refreshTokens.mockRejectedValueOnce(err);
+    const client = new QuireClient({
+      tokens: mkTokens(NEAR_EXPIRY),
+      apiServer,
+      refreshTokens,
+      onTokenRefresh,
+      onAuthRevoked,
+      logger: { error: () => {}, info: () => {}, warn },
+    });
+
+    await expect(client.getMe()).rejects.toBe(err);
+
+    expect(onAuthRevoked).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("quire token refresh rejected; tokens kept", {
+      status: err.status,
+      oauthError: err.oauthError ?? null,
+    });
+    // The same refresh token is tried again on the next call.
+    expect(client.getTokens().refreshToken).toBe("old-refresh");
   });
 
   it("treats a 401 as revoked when no refreshTokens callback is wired up", async () => {
