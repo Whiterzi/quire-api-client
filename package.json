@@ -1,6 +1,6 @@
 {
   "name": "@quire-io/api-client",
-  "version": "1.2.11",
+  "version": "1.2.12",
   "description": "TypeScript client for the Quire API — typed endpoints, OAuth helpers, error formatting.",
   "license": "MIT",
   "author": "Potix Corporation",

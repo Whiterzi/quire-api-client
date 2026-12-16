@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.12 — 2026-12-16
+
+Follows the **Dec 16 2026** server release (production build 1871). A new OAuth helper and a newly declared field; nothing changes on the wire for existing calls.
+
+- **`revokeToken`** — revokes a token your app was given (`POST /oauth/revoke`, RFC 7009), e.g. when the user signs out. It takes `apiServer`, `clientId`, `clientSecret` and the `token`, and optionally `tokenTypeHint` and `signal`, and resolves to nothing. Covered by OA3-OA5.
+    - A refresh token takes the authorization with it, every organization and project it covers: the access tokens issued from it stop working too, and the app gets the `token-revocation` webhook event. An access token is revoked alone, and its refresh token keeps working.
+    - `clientSecret` is required, except for an access token issued with PKCE, which a public client revokes with `clientId` alone.
+    - A user who authorizes the app again gets the same refresh token (unless the app's scopes changed in between), so all of that user's sign-ins to the app share it, one per Slack workspace say, and revoking it signs out every one.
+    - It resolves for an unknown or already revoked token too, and for another app's, which Quire leaves alone. It throws when the client credentials don't match: a `401`, whose `invalid_client` JSON body the API doc gives, but quire.io's front end serves its HTML error page for it, so the message may lack the code.
+    - `signal` is an `AbortSignal` passed to `fetch`, to give up on the request; an aborted signal rejects the call with its reason. With `signal: AbortSignal.timeout(10_000)` it rejects with a `TimeoutError` after 10 s rather than running until Node's own fetch timeout, as `quire logout` wants (quire-io/quire-cli#13).
+    - COVERAGE.md lists the OAuth helpers, `exchangeCode`, `refreshTokens` and `revokeToken`, in a section of their own.
+- **`QuireTask.mutes`** — the users who muted the task and get no notifications about it, even if they are assigned or follow the project. The API has long returned it; the client now declares it. On a task, `removeFollowers` mutes a user who still gets the task as an assignee or through the project, and `addFollowers` takes the mute off. The server had stopped muting them on a task update, so they kept getting notifications; this release mutes them again (zkoss/boeneo#26420). Covered by TF4.
+- **No code change:**
+    - **Unfollowing a chat or doc** — the API doc now says what `removeFollowers` of `updateChat` / `updateDocument` does without `mutes`: a removed user stops getting notifications about it, even if they follow the project. The client's comments say so too, and `QuireChat`'s comment no longer calls `mutes` a subset of the followers.
+    - **An app follower only as `"app"`** — `followers` and `addFollowers` reject an app follower's raw `ap|…` OID, the form a response returns it in, with `400`; `removeFollowers` still takes it. So writing a task's `followers` read back from a response fails if they include an app follower: use the deltas (zkoss/boeneo#26426). `updateTask`'s comment and the README say so.
+    - **Formulas in CSV export** — `exportProjectCsv` and `exportProjectCsvById` give a formula (`{{...}}`) in a description, a text field or a comment as its value, as the apps show it. JSON export keeps the Markdown as written.
+
 ## 1.2.11 — 2026-12-14
 
 - **Fix: only `invalid_grant` revokes** — `QuireClient` treated any 4xx from `/oauth/token` as a dead grant: it called `onAuthRevoked` and threw `QuireAuthRevokedError`. Quire also answers `400` for `invalid_client` (the app's own credentials) and for `server_error`, and while the caller's IP is blocked its front end serves an HTML `403`. On Dec 13 2026 such a block made quire-mcp drop the stored tokens of every user who called in meanwhile (zkoss/boeneo#26416). Now only `invalid_grant` revokes. Any other failure is rethrown as `QuireTokenRefreshError` with the tokens kept, and a 4xx among them is logged through `logger.warn`.
