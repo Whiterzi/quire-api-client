@@ -358,6 +358,34 @@ describe.skipIf(!hasTokens)("Quire API — /task", () => {
     followerTask = undefined; // prevent afterAll re-delete
   });
 
+  // Dec 16 2026 (zkoss/boeneo#26420): removing a follower who still gets
+  // the task, here as its assignee, mutes it for them; adding them back
+  // takes the mute off. Before, they were only taken off `followers`.
+  it("TF4 removeFollowers mutes an assignee; addFollowers unmutes", async () => {
+    const created = await client.createTask(PROJECT_OID, {
+      name: `${runTag}-mutes`,
+      assignees: [me.oid],
+      followers: [me.oid],
+    });
+    const has = (list: { oid: string }[] | undefined) =>
+      (list ?? []).some((u) => u.oid === me.oid);
+    try {
+      const removed = await client.updateTask(created.oid, {
+        removeFollowers: [me.oid],
+      });
+      expect(has(removed.followers)).toBe(false);
+      expect(has(removed.mutes)).toBe(true);
+
+      const added = await client.updateTask(created.oid, {
+        addFollowers: [me.oid],
+      });
+      expect(has(added.followers)).toBe(true);
+      expect(has(added.mutes)).toBe(false);
+    } finally {
+      await client.deleteTask(created.oid).catch(() => {});
+    }
+  });
+
   // Quire clears dates on `null`, NOT empty string ("" → 400 "Invalid time
   // for `due`: "). updateTask's body type already encodes this with
   // `due?: string | null` — empty strings should be normalized to null by

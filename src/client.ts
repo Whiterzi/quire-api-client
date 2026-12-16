@@ -775,6 +775,9 @@ export class QuireClient {
   // `status` exports only the active or completed tasks (default `all`);
   // CSV's `merge` puts the values of a repeated header, such as every tag,
   // in one column, and its `comments` (Nov 3 2026) adds the task comments.
+  // Since Dec 16 2026, a formula (`{{...}}`) in a description, a text field
+  // or a comment is exported in CSV as its value, as the apps show it; JSON
+  // keeps the Markdown as written.
   // Professional plan and above: a lower plan is 402 with
   // body `code` 469, which since Oct 30 2026 costs 1 unit, not an export's.
   // -----------------------------------------------------------------------
@@ -1299,7 +1302,10 @@ export class QuireClient {
       tags?: string[];
       assignees?: string[];
       // Replaces the whole follower list. Same value grammar as the delta
-      // forms below — see addFollowers.
+      // forms below — see addFollowers. Since the Dec 16 2026 server
+      // release an app follower's raw `ap|…` OID, as `QuireTask.followers`
+      // returns it, is 400 here and in addFollowers: an app is given only
+      // as `"app"`. Use the delta forms to keep an app follower.
       followers?: string[];
       // Incremental tag/assignee edits; passed straight through to Quire,
       // which accepts these alongside the replace-mode `tags` / `assignees`.
@@ -1318,6 +1324,12 @@ export class QuireClient {
       // along with yourself, and `followers` takes edit access even as
       // `["me"]` (Oct 30 2026). Only following or unfollowing doesn't
       // change `editedAt`.
+      //
+      // A removed user who still gets the task as an assignee or through
+      // the project is muted (`QuireTask.mutes`), so they stop getting
+      // notifications about it; adding them takes the mute off. Before the
+      // Dec 16 2026 server release such a user wasn't muted
+      // (zkoss/boeneo#26420).
       addFollowers?: string[];
       removeFollowers?: string[];
       // Task dependencies. The source task's `successors` list is the only
@@ -2346,7 +2358,9 @@ export class QuireClient {
       private?: boolean;
       // Jun 4 2026 — only valid on project-owned documents (400 otherwise).
       // `followers` replaces the whole list; the delta forms add/remove.
-      // Same read-access rule as updateTask's (Oct 30 2026).
+      // Same read-access rule as updateTask's (Oct 30 2026). A user removed
+      // stops getting notifications about the document, even if they follow
+      // the project.
       followers?: string[];
       addFollowers?: string[];
       removeFollowers?: string[];
@@ -2435,7 +2449,8 @@ export class QuireClient {
       private?: boolean;
       // `followers` replaces the whole list (Jun 4 2026); the delta forms
       // add/remove without touching the rest. Same read-access rule as
-      // updateTask's (Oct 30 2026).
+      // updateTask's (Oct 30 2026). A user removed stops getting
+      // notifications about the chat, even if they follow the project.
       followers?: string[];
       addFollowers?: string[];
       removeFollowers?: string[];

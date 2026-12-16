@@ -24,10 +24,12 @@ export type {
 export {
   exchangeCode,
   refreshTokens,
+  revokeToken,
 } from "./oauth.js";
 export type {
   ExchangeCodeOptions,
   RefreshTokensOptions,
+  RevokeTokenOptions,
 } from "./oauth.js";
 
 export {

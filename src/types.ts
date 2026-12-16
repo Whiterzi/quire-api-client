@@ -405,6 +405,11 @@ export interface QuireTask {
   sublist?: { oid: string; name?: string };
   assignees?: { oid: string; id: string; name: string }[];
   followers?: { oid: string; id: string; name: string }[];
+  // Users who muted the task: no notifications about it, even if they are
+  // assigned or follow the project. `removeFollowers` mutes such a user
+  // (again since the Dec 16 2026 server release, zkoss/boeneo#26420), and
+  // `addFollowers` takes them off.
+  mutes?: { oid: string; id: string; name: string }[];
   tags?: { oid: string; id: string; name: string }[];
   customFields?: Record<string, unknown>;
   attachments?: QuireAttachment[];
@@ -540,7 +545,9 @@ export interface QuireChat {
   partner?: unknown;
   archivedAt?: string;
   // Follower management shipped Jun 4 2026 — both lists are user refs.
-  // `mutes` is the subset of followers who muted the channel.
+  // `mutes` lists the users who muted the channel and get no notifications
+  // about it. A user `updateChat`'s `removeFollowers` removes stops getting
+  // them, even if they follow the project.
   followers?: { oid: string; id: string; name: string }[];
   mutes?: { oid: string; id: string; name: string }[];
   createdBy?: { oid: string; id: string; name: string };
@@ -583,7 +590,9 @@ export interface QuireDocument {
   partner?: unknown;
   archivedAt?: string;
   // Follower management shipped Jun 4 2026 — only project-owned documents
-  // are followable; the fields are absent for other owner types.
+  // are followable; the fields are absent for other owner types. `mutes`
+  // lists the users who muted the document and get no notifications about
+  // it, as on QuireChat.
   followers?: { oid: string; id: string; name: string }[];
   mutes?: { oid: string; id: string; name: string }[];
   createdBy?: { oid: string; id: string; name: string };

@@ -19,7 +19,7 @@ Requires Node.js 20+.
 | Module | Exports |
 |---|---|
 | `QuireClient` | Authenticated client covering tasks, projects, organizations, comments, chats, documents, insights, dashboards, reminders, partners, sublists, statuses, tags, custom fields, attachments, timelogs, approvals, undo. Auto-refreshes tokens via a caller-supplied callback. See [COVERAGE.md](COVERAGE.md) for the full per-endpoint table. |
-| `exchangeCode` / `refreshTokens` | Parametrized OAuth helpers. Supports both confidential clients (pass `clientSecret`) and public PKCE clients (pass `codeVerifier`). |
+| `exchangeCode` / `refreshTokens` / `revokeToken` | Parametrized OAuth helpers. Supports both confidential clients (pass `clientSecret`) and public PKCE clients (pass `codeVerifier`). |
 | `formatQuireError` | Maps an HTTP error response into a short, user-readable string. Knows about Quire's quota / rate-limit / paid-plan signals. |
 | `QuireAuthRevokedError`, `QuireTokenRefreshError` | Typed errors thrown by `QuireClient` and the OAuth helpers. |
 | `parseQuireUrl` | Parses a `quire.io` URL into a `{ kind, ... }` descriptor. |
@@ -99,6 +99,27 @@ const client = new QuireClient({
   },
 });
 ```
+
+### Signing out
+
+`revokeToken` revokes a token your app was given (`POST /oauth/revoke`, RFC 7009), e.g. when the user signs out:
+
+```ts
+import { revokeToken } from "@quire-io/api-client";
+
+await revokeToken({
+  apiServer: "https://quire.io",
+  clientId: process.env.QUIRE_CLIENT_ID!,
+  clientSecret: process.env.QUIRE_CLIENT_SECRET!,
+  token: tokens.refreshToken,
+});
+```
+
+- **A refresh token** takes the authorization with it, every organization and project it covers: the access tokens issued from it stop working too, and your app gets the `token-revocation` webhook event. It needs `clientSecret`.
+- **An access token** is revoked alone; the refresh token keeps working. A public PKCE client, which gets no refresh token, revokes its access token with `clientId` alone.
+- A user who authorizes your app again gets the same refresh token (unless the app's scopes changed in between). If your app serves several workspaces and the same Quire user signs in from more than one, they all hold that token, and revoking it signs out every one: revoke it only once none of them uses it.
+- It resolves for an unknown or already revoked token too, and throws on `401` when the client credentials don't match.
+- Pass `signal` to give up on the request, e.g. `signal: AbortSignal.timeout(10_000)`. An aborted signal rejects the call with its reason, here a `TimeoutError`.
 
 ### Logger
 
@@ -245,6 +266,8 @@ Notes:
 - Responses carry followers back as objects (`{ oid, id, name }[]`) on `QuireTask.followers`, `QuireProject.followers`, `QuireOrganization.followers`, `QuireChat.followers`, `QuireDocument.followers` — not as the string refs you sent.
 - Documents are followable only when **project-owned**; sending follower fields for other owner types returns `400`.
 - With read access only, on a project, task, doc or chat, `addFollowers` / `removeFollowers` may name only yourself (`"me"`, or `"app"` for the app on your behalf); anyone else is `403`, even along with yourself. `followers` takes edit access even as `["me"]` (Oct 30 2026). An organization takes edit access for any follower change.
+- On a task, chat or doc, a user `removeFollowers` removes stops getting notifications about it, even if they follow the project or, on a task, are assigned to it. A task lists such a user in `mutes`, and `addFollowers` takes them off. For tasks this works again since the Dec 16 2026 server release (zkoss/boeneo#26420); before it, they kept getting notifications.
+- An app follower is given only as `"app"` and its `app|…` forms. A response returns it as a raw `ap|…` OID, which since the Dec 16 2026 server release is `400` in `followers` and `addFollowers`; `removeFollowers` still takes it. So don't write a list read back from a response as `followers` if it may hold an app follower: use the deltas.
 - `searchTasks` has a separate read-side `follower` filter — see [Search filters](#search-filters).
 
 ## Record visibility (`members`, `private`)

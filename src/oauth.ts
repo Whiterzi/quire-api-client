@@ -1,7 +1,7 @@
 /**
  * Quire OAuth helpers.
  *
- * Parametrized so the same two functions cover both confidential clients
+ * Parametrized so the same functions cover both confidential clients
  * (server-side, send `clientSecret`) and public PKCE clients (CLI /
  * installed apps, send `codeVerifier` and omit `clientSecret`). Pure
  * `fetch` calls — no env reads, no module-level state.
@@ -36,6 +36,32 @@ export interface RefreshTokensOptions {
   clientId: string;
   clientSecret?: string;
   refreshToken: string;
+}
+
+export interface RevokeTokenOptions {
+  /** Quire host, e.g. `https://quire.io`. No trailing slash. */
+  apiServer: string;
+  /** OAuth client_id. */
+  clientId: string;
+  /**
+   * OAuth client_secret. Required, except for an access token issued with
+   * PKCE, which a public client revokes with its `clientId` alone. A
+   * refresh token always needs it.
+   */
+  clientSecret?: string;
+  /** The refresh token or the access token to revoke. */
+  token: string;
+  /**
+   * Optional (RFC 7009 `token_type_hint`). Quire tells the type from the
+   * token itself.
+   */
+  tokenTypeHint?: "refresh_token" | "access_token";
+  /**
+   * Optional. Passed to `fetch`, to give up on the request, e.g. after a
+   * timeout. An aborted signal rejects the call with the signal's reason:
+   * a `TimeoutError` from `AbortSignal.timeout(10_000)`, say.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -108,6 +134,61 @@ export async function refreshTokens(
   }
 
   return parseTokenResponse(res);
+}
+
+/**
+ * Revoke a refresh token or an access token your app was given
+ * (`POST /oauth/revoke`, RFC 7009; Dec 16 2026 server release), e.g. when
+ * the user signs out of your app.
+ *
+ * - A refresh token: the authorization it carries is revoked, with every
+ *   organization and project it covers. The access tokens issued from it
+ *   stop working too, and the app gets the `token-revocation` webhook event.
+ * - An access token: only that one. The refresh token keeps working.
+ *
+ * A user who authorizes the app again gets the same refresh token (unless
+ * the app's scopes changed in between), so every sign-in of that user to the
+ * app, such as one per Slack workspace, shares it: revoking it signs out
+ * all of them.
+ *
+ * Resolves once revoked. Quire answers `200` for an unknown or already
+ * revoked token too, and for another app's, which it leaves alone. Throws
+ * on a non-2xx response: `401` when `clientId` and `clientSecret` don't
+ * match, or when the secret is missing for anything but an access token
+ * issued with PKCE. The message carries the OAuth error code
+ * (`invalid_client`) when the body is Quire's JSON; on quire.io the front end
+ * serves its HTML error page for that 401 instead (Dec 16 2026). Rejects
+ * with `signal`'s reason once it aborts.
+ */
+export async function revokeToken(options: RevokeTokenOptions): Promise<void> {
+  const params: Record<string, string> = {
+    token: options.token,
+    client_id: options.clientId,
+  };
+  if (options.tokenTypeHint !== undefined) {
+    params.token_type_hint = options.tokenTypeHint;
+  }
+  if (options.clientSecret !== undefined) {
+    params.client_secret = options.clientSecret;
+  }
+
+  const res = await fetch(
+    `${options.apiServer.replace(/\/+$/, "")}/oauth/revoke`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(params),
+      signal: options.signal,
+    },
+  );
+
+  if (!res.ok) {
+    const error = await readOAuthError(res);
+    throw new Error(
+      `Quire token revocation failed: ${res.status}${error ? ` ${error}` : ""}`,
+    );
+  }
+  await res.text(); // 200 with an empty body
 }
 
 // The RFC 6749 §5.2 `error` code of a failed token request, or undefined
