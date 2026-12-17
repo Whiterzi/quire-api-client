@@ -1538,10 +1538,11 @@ export class QuireClient {
   //     `tasks` included); charged upfront before any item runs.
   //   - Optional `?return=compact` renders `{oid, id}` (or `null`) per
   //     slot — strongly recommended for large batches to keep the
-  //     response payload small. Wired here as the default for
-  //     destructive-but-quiet ops (remove, move) and as opt-in for ops
-  //     where the caller may want to confirm the resulting record (add,
-  //     update, transfer, approve).
+  //     response payload small. Wired here as the default for move and
+  //     as opt-in for ops where the caller may want to confirm the
+  //     resulting record (add, update, transfer, approve). bulk-remove
+  //     ignores `?return=`: each slot is `{oid}` of the removed task, or
+  //     `null`, so the client doesn't send it there.
   //   - Optional `?dry-run=true` (May 22 2026) runs the full operation
   //     inside a transaction and rolls back before responding. Validation,
   //     permission checks, and business rules still execute; the response
@@ -1557,7 +1558,7 @@ export class QuireClient {
   //     customFields` on bulk-add, `Not allowed to access` on bulk-update).
   //     Before 1.2.13 the items went out verbatim.
   //
-  // See TBA1 / TBA2 / TBA3 / TBU1 / TBU2 / TBM1 / TBP1 / TBD1 in
+  // See TBA1 / TBA2 / TBA3 / TBU1 / TBU2 / TBM1 / TBP1 / TBD1 / TBD2 in
   // tests/quire_api/task.test.ts. bulk-transfer relies on the existing
   // single-task transfer wire-shape coverage (TT1 + TMP4) — the cross-
   // project setup needed for a live bulk-transfer test isn't easy to
@@ -1628,20 +1629,28 @@ export class QuireClient {
   }
 
   // DELETE /task/bulk-remove/{projectOid} — body is an array of task
-  // refs (OID, integer id, or `"#<id>"`). Skip-not-found returns null
-  // in the matching slot. Defaults to ?return=compact since the caller
-  // doesn't need full records on a delete.
+  // refs (OID, integer id, or `"#<id>"`). The response has one slot per
+  // ref: `{ oid }` of the removed task, or null for a ref Quire didn't
+  // find (skip-not-found). It's the same with `dryRun`. Quire ignores
+  // `?return=` here, so there is neither a full record nor an `id` to ask
+  // for, and the client no longer sends it. Earlier releases sent
+  // `?return=compact` by default and typed a slot as `{ oid, id? }` or a
+  // full task; `options.return` is still accepted, and ignored, so
+  // existing calls compile.
   async bulkRemoveTasks(
     projectOid: string,
     refs: Array<string | number>,
-    options: { return?: "compact" | "full"; dryRun?: boolean } = {},
-  ): Promise<Array<{ oid: string; id?: number } | QuireTask | null>> {
-    const ret = options.return ?? "compact";
-    const params = new URLSearchParams();
-    if (ret !== "full") params.set("return", ret);
-    if (options.dryRun) params.set("dry-run", "true");
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    return this.fetch(
+    options: {
+      /**
+       * @deprecated Ignored. Quire answers `{ oid }` or `null` per ref
+       * whatever `return` says, and the client no longer sends it.
+       */
+      return?: "compact" | "full";
+      dryRun?: boolean;
+    } = {},
+  ): Promise<Array<{ oid: string } | null>> {
+    const qs = options.dryRun ? "?dry-run=true" : "";
+    return this.fetch<Array<{ oid: string } | null>>(
       `/task/bulk-remove/${projectOid}${qs}`,
       { method: "DELETE", body: JSON.stringify(refs) },
     );

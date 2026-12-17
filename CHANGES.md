@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Fix: `bulkRemoveTasks`' result type** — it typed a slot as `{ oid, id? }`, a full `QuireTask` or `null`, and sent `?return=compact` by default. `DELETE /task/bulk-remove` ignores `?return=` and answers one slot per submitted ref: `{ oid }` of the removed task, or `null` for one Quire didn't find (already removed, never existed, or removed with an earlier item's subtree). There is no `id` and no full record, whatever `return` says. The method now resolves to `Array<{ oid: string } | null>` and sends no `return` param. Covered by TBD1, TBD2 and TBDRY3.
+    - `options.return` is still accepted, so existing calls compile, but it is `@deprecated` and ignored. `dryRun` works as before, and a dry-run answers the same slots.
+    - Code that reads `id` from a slot no longer compiles; it was always `undefined`. Keep the IDs of the refs you sent if you need them.
+    - On the wire, the only change is that `?return=compact` is no longer sent; the response is the same.
+
 ## 1.2.13 — 2026-12-17
 
 - **Fix: bulk writes flatten `customFields`** — `bulkCreateTasks`, `bulkCreateSubtasks` and `bulkUpdateTasks` sent their items as is, so an item with `customFields`, the shape `createTask` and `updateTask` take, failed the whole batch. Quire takes a custom field as a top-level key named after the field, and rejects a `customFields` key with `400`: `items[0]: Not allowed: customFields` on bulk-add, ``items[0]: Not allowed to access `customFields` `` on bulk-update. Each item's `customFields` now goes out as top-level keys, as on the single-task writes, and so do those in the nested `tasks` of a bulk-add item, at every level. Covered by TBA3 and TBU2.

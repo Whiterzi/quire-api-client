@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from "vitest";
 import { QuireClient } from "../client.js";
 import {
   QuireAuthRevokedError,
@@ -442,23 +442,11 @@ describe("bulk endpoints accept dry-run (May 22 2026)", () => {
     expect(url).toContain("dry-run=true");
   });
 
-  it("bulkRemoveTasks appends dry-run=true alongside default return=compact", async () => {
+  it("bulkRemoveTasks appends dry-run=true and no return param", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse([]));
     await mkClient().bulkRemoveTasks("oid-p1", ["oid-t1"], { dryRun: true });
     const url = fetchMock.mock.calls[0]![0] as string;
-    expect(url).toContain("return=compact");
-    expect(url).toContain("dry-run=true");
-  });
-
-  it("bulkRemoveTasks with return=full omits the return param but keeps dry-run", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse([]));
-    await mkClient().bulkRemoveTasks("oid-p1", ["oid-t1"], {
-      return: "full",
-      dryRun: true,
-    });
-    const url = fetchMock.mock.calls[0]![0] as string;
-    expect(url).not.toContain("return=");
-    expect(url).toContain("dry-run=true");
+    expect(url).toBe("https://quire.io/api/task/bulk-remove/oid-p1?dry-run=true");
   });
 
   it("bulkMoveTasks appends dry-run after the required task ref", async () => {
@@ -504,6 +492,72 @@ describe("bulk endpoints accept dry-run (May 22 2026)", () => {
     });
     const url = fetchMock.mock.calls[0]![0] as string;
     expect(url).not.toContain("dry-run");
+  });
+});
+
+// DELETE /task/bulk-remove answers one slot per ref, `{ oid }` of the
+// removed task or `null` for one it didn't find, and ignores `?return=`:
+// no full record, no `id`. The client stopped sending `return=compact`.
+describe("bulkRemoveTasks sends no return param", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function mkClient(): QuireClient {
+    return new QuireClient({ tokens: mkTokens(), apiServer });
+  }
+
+  it("sends the refs in a DELETE with no query string", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse([{ oid: "oid-t1" }, null]));
+    const removed = await mkClient().bulkRemoveTasks("oid-p1", ["oid-t1", 7]);
+    const url = fetchMock.mock.calls[0]![0] as string;
+    expect(url).toBe("https://quire.io/api/task/bulk-remove/oid-p1");
+    const init = fetchMock.mock.calls[0]![1] as RequestInit;
+    expect(init.method).toBe("DELETE");
+    expect(JSON.parse(init.body as string)).toEqual(["oid-t1", 7]);
+    expect(removed).toEqual([{ oid: "oid-t1" }, null]);
+  });
+
+  it("ignores the deprecated return option", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse([])));
+    const c = mkClient();
+    await c.bulkRemoveTasks("oid-p1", ["oid-t1"], { return: "compact" });
+    await c.bulkRemoveTasks("oid-p1", ["oid-t1"], { return: "full" });
+    await c.bulkRemoveTasks("oid-p1", ["oid-t1"], {
+      return: "full",
+      dryRun: true,
+    });
+    const urls = fetchMock.mock.calls.map((call) => call[0] as string);
+    expect(urls).toEqual([
+      "https://quire.io/api/task/bulk-remove/oid-p1",
+      "https://quire.io/api/task/bulk-remove/oid-p1",
+      "https://quire.io/api/task/bulk-remove/oid-p1?dry-run=true",
+    ]);
+  });
+
+  // Compile-time: a slot is `{ oid } | null`, so `id` and task fields are
+  // type errors. The runtime body only checks the values pass through.
+  it("types each slot as { oid } | null", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse([{ oid: "oid-t1" }, null]));
+    const removed = await mkClient().bulkRemoveTasks("oid-p1", ["oid-t1", 7]);
+    expectTypeOf(removed).toEqualTypeOf<Array<{ oid: string } | null>>();
+    const slot = removed[0];
+    const _oid: string | undefined = slot?.oid;
+    // @ts-expect-error — a bulk-remove slot has no `id`
+    const _id: number | undefined = slot?.id;
+    // @ts-expect-error — nor a task's `name`
+    const _name: string | undefined = slot?.name;
+    expect(_oid).toBe("oid-t1");
+    expect(removed[1]).toBeNull();
+    void _id;
+    void _name;
   });
 });
 

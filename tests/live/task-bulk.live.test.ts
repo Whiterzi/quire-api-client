@@ -9,6 +9,8 @@
  *     null placeholders for skip-not-found on update / remove).
  *   - ?return=compact renders {oid, id} per non-null slot. Required on
  *     bulk-approve to reduce its response from full Approval objects.
+ *     bulk-remove ignores it: each slot is {oid} of the removed task, no
+ *     id, or null (TBD1 / TBD2 / TBDRY3).
  *   - Per-item errors prefix items[i]: in the thrown body; the whole batch
  *     rolls back atomically.
  *
@@ -285,11 +287,29 @@ describe.skipIf(!hasTokens)("Live API — bulk task endpoints", () => {
       b.oid,
       c.oid,
     ]);
-    expect(removed).toHaveLength(3);
+    // One `{ oid }` per removed task, in submitted order, and no `id`.
+    expect(removed).toEqual([{ oid: a.oid }, { oid: b.oid }, { oid: c.oid }]);
 
     for (const oid of [a.oid, b.oid, c.oid]) {
       const get = await rawApi("GET", `/task/${oid}`);
       expect(get.status).toBe(404);
+    }
+  });
+
+  it("TBD2 bulkRemoveTasks answers null for a task already removed, and no full record", async () => {
+    const a = await client.createTask(PROJECT_OID, { name: `${runTag}-tbd2-a` });
+    const b = await client.createTask(PROJECT_OID, { name: `${runTag}-tbd2-b` });
+    try {
+      await client.deleteTask(a.oid);
+      // `return: "full"` is deprecated and ignored: the slot stays `{ oid }`.
+      const removed = await client.bulkRemoveTasks(
+        PROJECT_OID,
+        [a.oid, b.oid],
+        { return: "full" },
+      );
+      expect(removed).toEqual([null, { oid: b.oid }]);
+    } finally {
+      await client.bulkRemoveTasks(PROJECT_OID, [a.oid, b.oid]).catch(() => {});
     }
   });
 
@@ -367,7 +387,7 @@ describe.skipIf(!hasTokens)("Live API — bulk task endpoints", () => {
         [a.oid, b.oid],
         { dryRun: true },
       );
-      expect(previewed).toHaveLength(2);
+      expect(previewed).toEqual([{ oid: a.oid }, { oid: b.oid }]);
 
       // Both tasks should still be fetchable.
       for (const oid of [a.oid, b.oid]) {
