@@ -507,6 +507,180 @@ describe("bulk endpoints accept dry-run (May 22 2026)", () => {
   });
 });
 
+// Quire takes a custom field as a top-level key named after the field and
+// rejects a `customFields` key (`items[1]: Not allowed: customFields`). The
+// bulk writes flatten it as the single-task writes do (1.2.13).
+describe("bulk task writes flatten customFields", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn().mockImplementation(async () => jsonResponse([]));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function mkClient(): QuireClient {
+    return new QuireClient({ tokens: mkTokens(), apiServer });
+  }
+
+  function lastCall(): [string, RequestInit] {
+    return fetchMock.mock.calls.at(-1)! as [string, RequestInit];
+  }
+
+  function lastBody(): unknown {
+    return JSON.parse(lastCall()[1].body as string);
+  }
+
+  it("bulkCreateTasks flattens each item's customFields into top-level keys", async () => {
+    await mkClient().bulkCreateTasks("oid-p1", [
+      { name: "a", customFields: { Points: 3, "Work time": 3600 } },
+      { name: "b" },
+      { name: "c", priority: "high", customFields: {} },
+    ]);
+    const [url, init] = lastCall();
+    expect(url).toBe("https://quire.io/api/task/bulk-add/oid-p1");
+    expect(init.method).toBe("POST");
+    expect(lastBody()).toEqual([
+      { name: "a", Points: 3, "Work time": 3600 },
+      { name: "b" },
+      { name: "c", priority: "high" },
+    ]);
+  });
+
+  it("bulkCreateTasks flattens nested tasks at every level", async () => {
+    await mkClient().bulkCreateTasks("oid-p1", [
+      {
+        name: "root",
+        customFields: { Points: 1 },
+        tasks: [
+          {
+            name: "child",
+            customFields: { Points: 2 },
+            tasks: [{ name: "grandchild", customFields: { Note: "deep" } }],
+          },
+          { name: "child without fields" },
+        ],
+      },
+    ]);
+    expect(lastBody()).toEqual([
+      {
+        name: "root",
+        Points: 1,
+        tasks: [
+          {
+            name: "child",
+            Points: 2,
+            tasks: [{ name: "grandchild", Note: "deep" }],
+          },
+          { name: "child without fields" },
+        ],
+      },
+    ]);
+    expect(lastCall()[1].body as string).not.toContain("customFields");
+  });
+
+  it("bulkCreateSubtasks flattens items and nested tasks, keeping the query", async () => {
+    await mkClient().bulkCreateSubtasks(
+      "oid-t1",
+      [
+        { name: "s1", customFields: { Cost: 9.5 } },
+        { name: "s2", tasks: [{ name: "s2a", customFields: { Cost: 1 } }] },
+      ],
+      { position: "after", return: "compact" },
+    );
+    const [url, init] = lastCall();
+    expect(url).toBe(
+      "https://quire.io/api/task/bulk-add/oid-t1?position=after&return=compact",
+    );
+    expect(init.method).toBe("POST");
+    expect(lastBody()).toEqual([
+      { name: "s1", Cost: 9.5 },
+      { name: "s2", tasks: [{ name: "s2a", Cost: 1 }] },
+    ]);
+  });
+
+  it("bulkUpdateTasks flattens customFields in oid and id items alike", async () => {
+    await mkClient().bulkUpdateTasks("oid-p1", [
+      { oid: "oid-t1", customFields: { Points: 5, Note: null } },
+      { id: 12, name: "renamed", customFields: { Cost: 0 } },
+      { id: "#13", priority: "low" },
+    ]);
+    const [url, init] = lastCall();
+    expect(url).toBe("https://quire.io/api/task/bulk-update/oid-p1");
+    expect(init.method).toBe("PUT");
+    expect(lastBody()).toEqual([
+      { oid: "oid-t1", Points: 5, Note: null },
+      { id: 12, name: "renamed", Cost: 0 },
+      { id: "#13", priority: "low" },
+    ]);
+  });
+
+  it("a key given both top-level and in customFields keeps its top-level value", async () => {
+    const client = mkClient();
+
+    await client.bulkUpdateTasks("oid-p1", [
+      { oid: "oid-t1", Points: 1, customFields: { Points: 2, oid: "oid-x", Note: "n" } },
+    ]);
+    expect(lastBody()).toEqual([{ oid: "oid-t1", Points: 1, Note: "n" }]);
+
+    await client.bulkCreateTasks("oid-p1", [
+      { name: "kept", customFields: { name: "dropped", Points: 2 } },
+    ]);
+    expect(lastBody()).toEqual([{ name: "kept", Points: 2 }]);
+
+    // Same rule as the single-task writes, which share the helper.
+    fetchMock.mockImplementation(async () => jsonResponse({}));
+    await client.updateTask("oid-t1", {
+      name: "kept",
+      customFields: { name: "dropped", Points: 2 },
+    });
+    expect(lastBody()).toEqual({ name: "kept", Points: 2 });
+  });
+
+  it("drops customFields: null and sends a non-object customFields as is", async () => {
+    const items = [
+      { name: "a", customFields: null },
+      { name: "b", customFields: "Points=3" },
+      { name: "c", customFields: [3], tasks: [{ name: "c1", customFields: { P: 1 } }] },
+    ] as unknown as Parameters<QuireClient["bulkCreateTasks"]>[1];
+    await mkClient().bulkCreateTasks("oid-p1", items);
+    expect(lastBody()).toEqual([
+      { name: "a" },
+      { name: "b", customFields: "Points=3" },
+      { name: "c", customFields: [3], tasks: [{ name: "c1", P: 1 }] },
+    ]);
+  });
+
+  it("leaves the caller's items untouched", async () => {
+    const items = [
+      {
+        name: "root",
+        customFields: { Points: 1 },
+        tasks: [{ name: "child", customFields: { Points: 2 } }],
+      },
+    ];
+    const before = structuredClone(items);
+    await mkClient().bulkCreateTasks("oid-p1", items);
+    await mkClient().bulkUpdateTasks("oid-p1", [{ oid: "o", ...items[0]! }]);
+    expect(items).toEqual(before);
+  });
+
+  it("takes items typed as plain records, as quire-mcp and quire-cli pass them", async () => {
+    const items: Record<string, unknown>[] = [
+      { name: "x", customFields: { Points: 3 } },
+    ];
+    await mkClient().bulkCreateTasks("oid-p1", items);
+    expect(lastBody()).toEqual([{ name: "x", Points: 3 }]);
+    await mkClient().bulkCreateSubtasks("oid-t1", items);
+    expect(lastBody()).toEqual([{ name: "x", Points: 3 }]);
+    await mkClient().bulkUpdateTasks("oid-p1", items);
+    expect(lastBody()).toEqual([{ name: "x", Points: 3 }]);
+  });
+});
+
 describe("single-resource writes accept ?return=compact (May 22 2026)", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 

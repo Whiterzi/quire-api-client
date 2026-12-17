@@ -14,6 +14,11 @@
  *
  * Each test creates its own throwaway tasks and cleans up — no shared
  * fixture, so cases can be retried individually.
+ *
+ * TBA3 / TBU2 set custom fields through `customFields` in the items, which
+ * the client flattens into top-level keys. Like task-custom-fields, they
+ * need the `Cost` (Currency), `Work time` (Duration) and `Note` (Paragraph)
+ * fields on the QUIRE_TEST_PROJECT_ID project.
  */
 
 import { describe, it, expect } from "vitest";
@@ -28,6 +33,12 @@ import {
 } from "./helpers.js";
 
 type CompactTask = { oid: string; id: number };
+
+interface TaskWithCustomFields extends QuireTask {
+  Cost?: number;
+  "Work time"?: number;
+  Note?: string;
+}
 
 describe.skipIf(!hasTokens)("Live API — bulk task endpoints", () => {
   const client = liveClient();
@@ -76,6 +87,39 @@ describe.skipIf(!hasTokens)("Live API — bulk task endpoints", () => {
     }
   });
 
+  // Quire rejects a `customFields` key (`items[0]: Not allowed:
+  // customFields`); the client flattens it in every item, nested `tasks`
+  // included, as on createTask (TC1).
+  it("TBA3 bulkCreateTasks / bulkCreateSubtasks set customFields, nested tasks included", async () => {
+    const [root] = (await client.bulkCreateTasks(PROJECT_OID, [
+      {
+        name: `${runTag}-tba3-root`,
+        customFields: { Cost: 12.5, Note: "bulk root" },
+        tasks: [
+          { name: `${runTag}-tba3-child`, customFields: { "Work time": 1800 } },
+        ],
+      },
+    ])) as TaskWithCustomFields[];
+    try {
+      expect(root!.Cost).toBe(12.5);
+      expect(root!.Note).toBe("bulk root");
+
+      const children = await client.listSubtasks(root!.oid);
+      const child = children.find((t) => t.name === `${runTag}-tba3-child`);
+      expect(child).toBeDefined();
+      const childGot = (await client.getTask(child!.oid)) as TaskWithCustomFields;
+      expect(childGot["Work time"]).toBe(1800);
+
+      const [sub] = (await client.bulkCreateSubtasks(root!.oid, [
+        { name: `${runTag}-tba3-sub`, customFields: { Cost: 7, Note: "bulk sub" } },
+      ])) as TaskWithCustomFields[];
+      expect(sub!.Cost).toBe(7);
+      expect(sub!.Note).toBe("bulk sub");
+    } finally {
+      await client.deleteTask(root!.oid).catch(() => {}); // cascade
+    }
+  });
+
   it("TBU1 bulkUpdateTasks updates N tasks atomically", async () => {
     const a = await client.createTask(PROJECT_OID, { name: `${runTag}-tbu1-a` });
     const b = await client.createTask(PROJECT_OID, { name: `${runTag}-tbu1-b` });
@@ -96,6 +140,27 @@ describe.skipIf(!hasTokens)("Live API — bulk task endpoints", () => {
       expect((bAfter.descriptionText ?? bAfter.description ?? "")).toContain(
         "added body",
       );
+    } finally {
+      await client.bulkRemoveTasks(PROJECT_OID, [a.oid, b.oid]);
+    }
+  });
+
+  it("TBU2 bulkUpdateTasks sets customFields on oid and id items", async () => {
+    const a = await client.createTask(PROJECT_OID, { name: `${runTag}-tbu2-a` });
+    const b = await client.createTask(PROJECT_OID, { name: `${runTag}-tbu2-b` });
+    try {
+      const updated = (await client.bulkUpdateTasks(PROJECT_OID, [
+        { oid: a.oid, customFields: { Cost: 42, "Work time": 3600 } },
+        { id: b.id, name: `${runTag}-tbu2-b-updated`, customFields: { Note: "by id" } },
+      ])) as TaskWithCustomFields[];
+      expect(updated).toHaveLength(2);
+
+      const aAfter = (await client.getTask(a.oid)) as TaskWithCustomFields;
+      expect(aAfter.Cost).toBe(42);
+      expect(aAfter["Work time"]).toBe(3600);
+      const bAfter = (await client.getTask(b.oid)) as TaskWithCustomFields;
+      expect(bAfter.name).toBe(`${runTag}-tbu2-b-updated`);
+      expect(bAfter.Note).toBe("by id");
     } finally {
       await client.bulkRemoveTasks(PROJECT_OID, [a.oid, b.oid]);
     }

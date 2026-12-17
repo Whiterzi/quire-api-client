@@ -247,16 +247,69 @@ function toSearchQueryString(params: QuireTaskSearchParams): string {
   return parts.length > 0 ? `?${parts.join("&")}` : "";
 }
 
+/**
+ * One item of {@link QuireClient.bulkCreateTasks} /
+ * {@link QuireClient.bulkCreateSubtasks}: a `createTask` body (`name`
+ * required by the server), whose `tasks` may nest more items to create
+ * a subtree. Custom-field values go in `customFields`, keyed by display
+ * name, as on `createTask`; the client flattens them at every level.
+ */
+export type QuireBulkCreateTaskItem = Record<string, unknown> & {
+  customFields?: Record<string, unknown>;
+  tasks?: QuireBulkCreateTaskItem[];
+};
+
+/**
+ * One item of {@link QuireClient.bulkUpdateTasks}: exactly one of `oid` /
+ * `id` naming the task, plus `updateTask` body fields. Custom-field values
+ * go in `customFields`, keyed by display name, as on `updateTask`.
+ */
+export type QuireBulkUpdateTaskItem = Record<string, unknown> & {
+  customFields?: Record<string, unknown>;
+};
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
 // Quire expects custom-field values as TOP-LEVEL body keys (one per display
-// name), not nested under a `customFields` property. Every task write path
-// accepts the same flattened shape — this helper gives the tool-layer
-// ergonomic `{ customFields: {...} }` shape and rewrites it before send.
-// Verified live by T18 (PUT) and TC1 (POST) in tests/quire_api/task.test.ts.
+// name), not nested under a `customFields` property: no endpoint takes a key
+// named `customFields` (400 `Not allowed: customFields`). Every task write
+// path accepts the same flattened shape — this helper gives the tool-layer
+// ergonomic `{ customFields: {...} }` shape and rewrites it before send:
+// createTask / createSubtask / createTaskRelative / updateTask, and each
+// item of bulkCreateTasks / bulkCreateSubtasks (nested `tasks` included) /
+// bulkUpdateTasks.
+//
+// A key given both at the top level and in `customFields` keeps its top-level
+// value, so `customFields` never overrides a body field such as `name`, or a
+// bulk-update item's `oid` / `id`. `customFields: null` is dropped. One that
+// isn't an object (bulk items are free-form) is sent as is, for Quire to
+// reject with a 400 naming it, rather than spread into index keys.
+// Verified live by T18 (PUT), TC1 (POST), TBA3 (bulk-add) and TBU2
+// (bulk-update) in tests/live/.
 function flattenCustomFields<T extends { customFields?: Record<string, unknown> }>(
   body: T,
 ): Omit<T, "customFields"> & Record<string, unknown> {
   const { customFields, ...rest } = body;
+  if (customFields != null && !isPlainObject(customFields))
+    return body as unknown as Omit<T, "customFields"> & Record<string, unknown>;
   return { ...(customFields ?? {}), ...rest };
+}
+
+// A bulk-add item's nested `tasks` are create bodies too, nesting further,
+// so flatten every level. An element that isn't an object is sent as is,
+// for Quire to reject with its `items[i]:` error.
+function flattenBulkCreateItem(item: unknown): unknown {
+  if (!isPlainObject(item)) return item;
+  // Copied: flattenCustomFields hands back `item` itself when it leaves it as is.
+  const flat: Record<string, unknown> = { ...flattenCustomFields(item) };
+  if (Array.isArray(item.tasks)) flat.tasks = item.tasks.map(flattenBulkCreateItem);
+  return flat;
+}
+
+function flattenBulkUpdateItem(item: unknown): unknown {
+  return isPlainObject(item) ? flattenCustomFields(item) : item;
 }
 
 // Oct 23 2026: the update / rename / move / remove field endpoints, of a
@@ -1497,7 +1550,14 @@ export class QuireClient {
   //     `dry-run` is likely to succeed (race conditions and quota
   //     consumption between calls are not pre-checked).
   //
-  // See TBA1 / TBA2 / TBU1 / TBM1 / TBP1 / TBD1 in
+  //   - Items of bulk-add / bulk-update take custom fields in
+  //     `customFields`, as the single-task writes do, and the client
+  //     flattens them into top-level keys (see flattenCustomFields); Quire
+  //     itself rejects a `customFields` key (`items[i]: Not allowed:
+  //     customFields` on bulk-add, `Not allowed to access` on bulk-update).
+  //     Before 1.2.13 the items went out verbatim.
+  //
+  // See TBA1 / TBA2 / TBA3 / TBU1 / TBU2 / TBM1 / TBP1 / TBD1 in
   // tests/quire_api/task.test.ts. bulk-transfer relies on the existing
   // single-task transfer wire-shape coverage (TT1 + TMP4) — the cross-
   // project setup needed for a live bulk-transfer test isn't easy to
@@ -1509,9 +1569,10 @@ export class QuireClient {
   // each item is echoed in the response). Since Oct 16 2026 each nested
   // task costs a rate-limit unit and counts toward the batch cap, so a
   // 10-item batch with 5 subtasks each is 60 tasks: over the Free plan's 50.
+  // `customFields` is flattened in every item, nested `tasks` included.
   async bulkCreateTasks(
     projectOid: string,
-    items: Array<Record<string, unknown>>,
+    items: QuireBulkCreateTaskItem[],
     options: { return?: "compact"; dryRun?: boolean } = {},
   ): Promise<Array<QuireTask>> {
     const params = new URLSearchParams();
@@ -1520,16 +1581,16 @@ export class QuireClient {
     const qs = params.toString() ? `?${params.toString()}` : "";
     return this.fetch<Array<QuireTask>>(
       `/task/bulk-add/${projectOid}${qs}`,
-      { method: "POST", body: JSON.stringify(items) },
+      { method: "POST", body: JSON.stringify(items.map(flattenBulkCreateItem)) },
     );
   }
 
   // POST /task/bulk-add/{taskOid} — same endpoint, anchor is a task. The
   // server uses sliding-chain insert internally so submitted-order is
-  // preserved regardless of `?position=`.
+  // preserved regardless of `?position=`. Items as bulkCreateTasks'.
   async bulkCreateSubtasks(
     parentOid: string,
-    items: Array<Record<string, unknown>>,
+    items: QuireBulkCreateTaskItem[],
     options: {
       position?: "parent" | "before" | "after";
       return?: "compact";
@@ -1543,16 +1604,17 @@ export class QuireClient {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.fetch<Array<QuireTask>>(
       `/task/bulk-add/${parentOid}${suffix}`,
-      { method: "POST", body: JSON.stringify(items) },
+      { method: "POST", body: JSON.stringify(items.map(flattenBulkCreateItem)) },
     );
   }
 
   // PUT /task/bulk-update/{projectOid} — body items each carry exactly
   // one of `oid` / `id` plus `UpdateTaskBody`-shape fields. Skip-not-found
-  // returns null in the matching slot.
+  // returns null in the matching slot. `customFields` is flattened in every
+  // item; a custom field named `oid` or `id` can't displace the item's own.
   async bulkUpdateTasks(
     projectOid: string,
-    items: Array<Record<string, unknown>>,
+    items: QuireBulkUpdateTaskItem[],
     options: { return?: "compact"; dryRun?: boolean } = {},
   ): Promise<Array<QuireTask | null>> {
     const params = new URLSearchParams();
@@ -1561,7 +1623,7 @@ export class QuireClient {
     const qs = params.toString() ? `?${params.toString()}` : "";
     return this.fetch<Array<QuireTask | null>>(
       `/task/bulk-update/${projectOid}${qs}`,
-      { method: "PUT", body: JSON.stringify(items) },
+      { method: "PUT", body: JSON.stringify(items.map(flattenBulkUpdateItem)) },
     );
   }
 

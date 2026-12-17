@@ -9,6 +9,8 @@ export type {
   OnAuthRevoked,
 } from "./client.js";
 export type {
+  QuireBulkCreateTaskItem,
+  QuireBulkUpdateTaskItem,
   QuireCreateReminderBody,
   QuireExportCsvOptions,
   QuireExportOptions,

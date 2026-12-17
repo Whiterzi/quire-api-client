@@ -243,7 +243,7 @@ Three field shapes, all optional and independent:
 |---|---|---|
 | `createTask` / `createSubtask` / `createTaskRelative` | ✅ | — (create has no list to diff) |
 | `updateTask` | ✅ | ✅ |
-| `bulkCreateTasks` / `bulkCreateSubtasks` / `bulkUpdateTasks` | ✅ | ✅ (update only — items are pass-through `Record<string, unknown>`) |
+| `bulkCreateTasks` / `bulkCreateSubtasks` / `bulkUpdateTasks` | ✅ | ✅ (update only — items are free-form records, sent as is but for [`customFields`](#custom-field-values)) |
 | `updateProject` | ✅ | ✅ |
 | `updateOrganization` | ✅ | ✅ |
 | `createChat` / `createDocument` | ✅ | — |
@@ -306,6 +306,25 @@ await client.updateDocument(docOid, { private: false });   // guests can see it 
 - Defaults to `false`, and unlike `members` it **can be changed** afterwards with the `update*` methods.
 - It is returned only while it is a choice. A record with `members` or a `partner` is always hidden from guests and visitors, so `private` is absent from its response, `true` is accepted as a no-op, and `false` is `400`.
 - Reminders don't have it.
+
+## Custom field values
+
+Task writes take custom-field values in `customFields`, keyed by the field's display name. Quire wants each one as a top-level key named after the field and rejects a key named `customFields` (`400 Not allowed: customFields`), so the client moves them up before it sends. That goes for `createTask`, `createSubtask`, `createTaskRelative` and `updateTask`, and for every item of `bulkCreateTasks` / `bulkCreateSubtasks` (nested `tasks` included) and `bulkUpdateTasks`.
+
+```ts
+await client.bulkCreateTasks(projectOid, [
+  {
+    name: "Design",
+    customFields: { Points: 3, "Work time": 7200 },   // sent as "Points": 3, "Work time": 7200
+    tasks: [{ name: "Mockups", customFields: { Points: 1 } }],
+  },
+]);
+await client.bulkUpdateTasks(projectOid, [{ id: 12, customFields: { Points: 5 } }]);
+```
+
+- A key given both at the top level and in `customFields` keeps its top-level value, so `customFields` never changes `name`, say, or a bulk-update item's `oid` / `id`.
+- `customFields: null` is dropped. In a bulk item, a `customFields` that isn't an object is sent as is, and Quire rejects the batch naming the item.
+- Before 1.2.13 the bulk methods sent their items as is, so a `customFields` in one failed the whole batch with that `400`.
 
 ## Custom field access
 
