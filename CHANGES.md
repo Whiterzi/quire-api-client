@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.13 — 2026-12-17
+
+- **Fix: bulk writes flatten `customFields`** — `bulkCreateTasks`, `bulkCreateSubtasks` and `bulkUpdateTasks` sent their items as is, so an item with `customFields`, the shape `createTask` and `updateTask` take, failed the whole batch. Quire takes a custom field as a top-level key named after the field, and rejects a `customFields` key with `400`: `items[0]: Not allowed: customFields` on bulk-add, ``items[0]: Not allowed to access `customFields` `` on bulk-update. Each item's `customFields` now goes out as top-level keys, as on the single-task writes, and so do those in the nested `tasks` of a bulk-add item, at every level. Covered by TBA3 and TBU2.
+    - A key given both at the top level and in `customFields` keeps its top-level value, as on the single-task writes, so `customFields` can't change an item's `name`, say, or a bulk-update item's `oid` / `id`. `customFields: null` is dropped.
+    - A `customFields` that isn't an object, which free-form items can carry, is sent as is, and Quire rejects the batch naming the item. The single-task writes do the same now: from untyped code they used to spread a string or an array into index keys.
+    - The items are typed `QuireBulkCreateTaskItem`, whose `tasks` nest more of them, and `QuireBulkUpdateTaskItem`: each a `Record<string, unknown>` that may carry `customFields?: Record<string, unknown>`. Both are exported. Code that passes `Record<string, unknown>[]` compiles as before.
+    - The README has a section on custom field values.
+    - An item without `customFields` goes out as before.
+
 ## 1.2.12 — 2026-12-16
 
 Follows the **Dec 16 2026** server release (production build 1871). A new OAuth helper and a newly declared field; nothing changes on the wire for existing calls.
