@@ -30,6 +30,7 @@
     - `listTasks` and `listSubtasks`: `{ oid, id }` per task, plus the last one's `cursor`, exported as `QuireCompactTaskItem`
 
     The result type follows the option, so calls without it are typed as before. These methods are generic now: `ReturnType<QuireClient["createTag"]>`, say, also covers the compact result; use `QuireTag`.
+- **`require()` finds the package** — `exports` has a `default` condition, so `require("@quire-io/api-client")` loads it on Node 20.19+ and 22.12+, which can `require` an ES module; it was `ERR_PACKAGE_PATH_NOT_EXPORTED`. `import` is as before.
 - Without the new options and parameters, nothing changes on the wire, but for `bulkRemoveTasks` above.
 
 ## 1.2.13 — 2026-12-17
