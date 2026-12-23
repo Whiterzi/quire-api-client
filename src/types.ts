@@ -32,11 +32,11 @@ export interface QuireEnumValue {
 }
 
 /**
- * The compact response shape returned by `?return=compact` on single-resource
- * write endpoints (create / update / move / transfer / approve, plus a few
- * extension endpoints). Identifiers only — `oid` always, plus `id` when the
- * entity has an integer id (tasks, projects, status values, …). Comments
- * have no integer id, so callers should treat `id` as optional.
+ * The compact response shape returned by `?return=compact` on the write
+ * endpoints of tasks, comments, reminders and tags. Identifiers only — `oid`
+ * always, plus `id` for a task; the others have no integer id, so callers
+ * should treat `id` as optional. Other records answer with the identifiers
+ * of their own type, e.g. `Pick<QuireChat, "oid" | "id">`.
  *
  * Opting into compact skips the server's post-write reload + render, which
  * is the real performance win on top of the smaller payload — useful for
@@ -45,6 +45,14 @@ export interface QuireEnumValue {
 export interface QuireCompactRef {
   oid: string;
   id?: number;
+}
+
+/** One task of `listTasks` / `listSubtasks` with `compact: true`. */
+export interface QuireCompactTaskItem {
+  oid: string;
+  id: number;
+  /** On the last item of a page with more to come. */
+  cursor?: string;
 }
 
 // ---------------------------------------------------------------------------

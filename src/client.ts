@@ -20,6 +20,7 @@ import type {
   QuireAttachment,
   QuireComment,
   QuireCompactRef,
+  QuireCompactTaskItem,
   QuireFieldAccess,
   QuireFieldDefinition,
   QuireFieldOptionUpdate,
@@ -362,12 +363,15 @@ export interface QuireTaskListOptions {
   cursor?: string;
 }
 
-function listPagingQuery(options: QuireTaskListOptions): string {
+function listPagingQuery(
+  options: QuireTaskListOptions & { compact?: boolean },
+): string {
   const parts: string[] = [];
   if (options.status !== undefined) parts.push(`status=${options.status}`);
   if (options.limit !== undefined) parts.push(`limit=${options.limit}`);
   if (options.cursor !== undefined)
     parts.push(`cursor=${encodeURIComponent(options.cursor)}`);
+  if (options.compact) parts.push("return=compact");
   return parts.length > 0 ? `?${parts.join("&")}` : "";
 }
 
@@ -549,6 +553,12 @@ function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
       .finally(() => signal.removeEventListener("abort", onAbort));
   });
 }
+
+// The result of a method that takes `compact`: `Ref`, the identifiers alone,
+// when it is the literal `true`.
+type CompactResult<Compact extends boolean, Ref, Full> = Compact extends true
+  ? Ref
+  : Full;
 
 export class QuireClient {
   private tokens: QuireTokens;
@@ -800,7 +810,7 @@ export class QuireClient {
   // fields (full-replace `followers` plus the deltas, Apr 22 2026).
   // Response now includes `editedAt`. See O4 and O5 in
   // tests/quire_api/organization.test.ts.
-  async updateOrganization(
+  async updateOrganization<const Compact extends boolean = false>(
     orgOid: string,
     body: {
       name?: string;
@@ -810,8 +820,10 @@ export class QuireClient {
       addFollowers?: string[];
       removeFollowers?: string[];
     },
-  ): Promise<QuireOrganization> {
-    return this.fetch<QuireOrganization>(`/organization/${orgOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireOrganization, "oid" | "id">, QuireOrganization>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/organization/${orgOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(body),
     });
@@ -873,7 +885,7 @@ export class QuireClient {
   // Since Oct 30 2026: `start` / `due` take a project admin, and a date
   // only — a time of day is 400, where it was stored. `public: true` on a
   // plan without public projects is 402 with body `code` 469.
-  async updateProject(
+  async updateProject<const Compact extends boolean = false>(
     projectOid: string,
     body: {
       name?: string;
@@ -890,8 +902,10 @@ export class QuireClient {
       addFollowers?: string[];
       removeFollowers?: string[];
     },
-  ): Promise<QuireProject> {
-    return this.fetch<QuireProject>(`/project/${projectOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireProject, "oid" | "id">, QuireProject>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/project/${projectOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(body),
     });
@@ -970,11 +984,13 @@ export class QuireClient {
 
   // `QuireFieldAccess` (Oct 15 2026) types who can view and edit the values;
   // everything else type-specific stays in the catch-all.
-  async addProjectField(
+  async addProjectField<const Compact extends boolean = false>(
     projectOid: string,
     body: { name: string; type: string; [key: string]: unknown } & QuireFieldAccess,
-  ): Promise<QuireFieldDefinition> {
-    return this.fetch<QuireFieldDefinition>(`/project/add-field/${projectOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireFieldDefinition, "name">, QuireFieldDefinition>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/project/add-field/${projectOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -993,40 +1009,46 @@ export class QuireClient {
   //     rule; both used to be ignored.
   //   - An unknown `from`, two entries matching one option, or a duplicate
   //     name is 400.
-  async updateProjectField(
+  async updateProjectField<const Compact extends boolean = false>(
     projectOid: string,
     fieldName: string,
     body: QuireFieldAccess & {
       options?: QuireFieldOptionUpdate[];
       conditionFormat?: unknown[];
     } & Record<string, unknown>,
-  ): Promise<QuireFieldDefinition> {
-    return this.fetch<QuireFieldDefinition>(
-      `/project/update-field/${projectOid}${fieldNameQuery(fieldName)}`,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireFieldDefinition, "name">, QuireFieldDefinition>> {
+    const qs = options?.compact ? "&return=compact" : "";
+    return this.fetch(
+      `/project/update-field/${projectOid}${fieldNameQuery(fieldName)}${qs}`,
       { method: "PUT", body: JSON.stringify(body) },
     );
   }
 
-  async renameProjectField(
+  async renameProjectField<const Compact extends boolean = false>(
     projectOid: string,
     fieldName: string,
     newName: string,
-  ): Promise<QuireFieldDefinition> {
-    return this.fetch<QuireFieldDefinition>(
-      `/project/rename-field/${projectOid}${fieldNameQuery(fieldName, { "new-name": newName })}`,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireFieldDefinition, "name">, QuireFieldDefinition>> {
+    const qs = options?.compact ? "&return=compact" : "";
+    return this.fetch(
+      `/project/rename-field/${projectOid}${fieldNameQuery(fieldName, { "new-name": newName })}${qs}`,
       { method: "PUT" },
     );
   }
 
   // Passing `before` inserts the field immediately before the named sibling.
   // Omit (or pass null) to move to the end of the order.
-  async moveProjectField(
+  async moveProjectField<const Compact extends boolean = false>(
     projectOid: string,
     fieldName: string,
     before?: string | null,
-  ): Promise<QuireFieldDefinition> {
-    return this.fetch<QuireFieldDefinition>(
-      `/project/move-field/${projectOid}${fieldNameQuery(fieldName, before ? { before } : {})}`,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireFieldDefinition, "name">, QuireFieldDefinition>> {
+    const qs = options?.compact ? "&return=compact" : "";
+    return this.fetch(
+      `/project/move-field/${projectOid}${fieldNameQuery(fieldName, before ? { before } : {})}${qs}`,
       { method: "PUT" },
     );
   }
@@ -1052,7 +1074,7 @@ export class QuireClient {
 
   // An `id` already in use is 409 since Oct 30 2026; it was 200 with the
   // existing category, unchanged.
-  async addProjectApprovalCategory(
+  async addProjectApprovalCategory<const Compact extends boolean = false>(
     projectOid: string,
     body: {
       id: string;
@@ -1060,16 +1082,18 @@ export class QuireClient {
       claimers?: string[] | null;
       approvers?: string[] | null;
     },
-  ): Promise<QuireApprovalCategory> {
-    return this.fetch<QuireApprovalCategory>(
-      `/project/add-appv-cat/${projectOid}`,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireApprovalCategory, "id">, QuireApprovalCategory>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(
+      `/project/add-appv-cat/${projectOid}${qs}`,
       { method: "POST", body: JSON.stringify(body) },
     );
   }
 
   // Partial update — server requires at least one of name / claimers /
   // approvers and preserves any omitted key's current value.
-  async updateProjectApprovalCategory(
+  async updateProjectApprovalCategory<const Compact extends boolean = false>(
     projectOid: string,
     categoryId: string,
     body: {
@@ -1077,9 +1101,11 @@ export class QuireClient {
       claimers?: string[] | null;
       approvers?: string[] | null;
     },
-  ): Promise<QuireApprovalCategory> {
-    return this.fetch<QuireApprovalCategory>(
-      `/project/update-appv-cat/${projectOid}/${encodeURIComponent(categoryId)}`,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireApprovalCategory, "id">, QuireApprovalCategory>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(
+      `/project/update-appv-cat/${projectOid}/${encodeURIComponent(categoryId)}${qs}`,
       { method: "PUT", body: JSON.stringify(body) },
     );
   }
@@ -1102,21 +1128,22 @@ export class QuireClient {
   // (positive int or "no" for unlimited) plus optional `cursor` from the
   // previous page's last item to walk multi-page result sets. Without
   // either param, the response is the full bare array as before. `status`
-  // narrows it to active, completed, or one status value.
-  async listTasks(
+  // narrows it to active, completed, or one status value. `compact` returns
+  // only `{oid, id}` per task, plus the last item's `cursor`.
+  async listTasks<const Compact extends boolean = false>(
     projectOid: string,
-    options: QuireTaskListOptions = {},
-  ): Promise<QuireTask[]> {
-    return this.fetch<QuireTask[]>(
+    options: QuireTaskListOptions & { compact?: Compact } = {},
+  ): Promise<CompactResult<Compact, QuireCompactTaskItem, QuireTask>[]> {
+    return this.fetch(
       `/task/list/${projectOid}${listPagingQuery(options)}`,
     );
   }
 
-  async listSubtasks(
+  async listSubtasks<const Compact extends boolean = false>(
     taskOid: string,
-    options: QuireTaskListOptions = {},
-  ): Promise<QuireTask[]> {
-    return this.fetch<QuireTask[]>(
+    options: QuireTaskListOptions & { compact?: Compact } = {},
+  ): Promise<CompactResult<Compact, QuireCompactTaskItem, QuireTask>[]> {
+    return this.fetch(
       `/task/list/${taskOid}${listPagingQuery(options)}`,
     );
   }
@@ -1276,7 +1303,8 @@ export class QuireClient {
 
   // `?return=compact` (May 22 2026) skips the server's post-write reload +
   // render and returns just `{oid, id}` — meaningful network + CPU win for
-  // agents that only need the id to chain a follow-up call. The const-
+  // agents that only need the id to chain a follow-up call. Writes of other
+  // records take it too, each answering its own identifiers. The const-
   // generic lets TS narrow the return type from the literal `compact: true`
   // / `compact: false` at the call site without overloads.
   async createTask<const Compact extends boolean = false>(
@@ -1345,12 +1373,12 @@ export class QuireClient {
       asUser?: boolean;
     },
     options?: { compact?: Compact },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireTask> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTask>> {
     const qs = options?.compact ? "?return=compact" : "";
     return this.fetch(`/task/${projectOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(flattenCreateItem(body)),
-    }) as Promise<Compact extends true ? QuireCompactRef : QuireTask>;
+    });
   }
 
   async createSubtask<const Compact extends boolean = false>(
@@ -1386,12 +1414,12 @@ export class QuireClient {
       asUser?: boolean;
     },
     options?: { compact?: Compact },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireTask> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTask>> {
     const qs = options?.compact ? "?return=compact" : "";
     return this.fetch(`/task/${parentTaskOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(flattenCreateItem(body)),
-    }) as Promise<Compact extends true ? QuireCompactRef : QuireTask>;
+    });
   }
 
   // Create a task positioned relative to an existing sibling. Quire derives
@@ -1433,7 +1461,7 @@ export class QuireClient {
     },
     position: "before" | "after",
     options?: { compact?: Compact },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireTask> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTask>> {
     const qs = new URLSearchParams({ position });
     if (options?.compact) qs.set("return", "compact");
     return this.fetch(
@@ -1442,7 +1470,7 @@ export class QuireClient {
         method: "POST",
         body: JSON.stringify(flattenCreateItem(body)),
       },
-    ) as Promise<Compact extends true ? QuireCompactRef : QuireTask>;
+    );
   }
 
   async updateTask<const Compact extends boolean = false>(
@@ -1539,12 +1567,12 @@ export class QuireClient {
       asUser?: boolean;
     },
     options?: { compact?: Compact },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireTask> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTask>> {
     const qs = options?.compact ? "?return=compact" : "";
     return this.fetch(`/task/${taskOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(flattenCustomFields(body)),
-    }) as Promise<Compact extends true ? QuireCompactRef : QuireTask>;
+    });
   }
 
   // Reparent a task within its project. Quire's PUT /task/move/{oid} takes
@@ -1566,7 +1594,7 @@ export class QuireClient {
     parentOid?: string,
     position?: "parent" | "before" | "after",
     options?: { compact?: Compact },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireTask> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTask>> {
     const target = parentOid && parentOid.length > 0 ? parentOid : "root";
     const qs: string[] = [`task=${encodeURIComponent(target)}`];
     if (position) qs.push(`position=${position}`);
@@ -1574,7 +1602,7 @@ export class QuireClient {
     return this.fetch(
       `/task/move/${taskOid}?${qs.join("&")}`,
       { method: "PUT" },
-    ) as Promise<Compact extends true ? QuireCompactRef : QuireTask>;
+    );
   }
 
   // Cross-project move. All params are query-string, not body — see TT1 in
@@ -1604,7 +1632,7 @@ export class QuireClient {
       customField?: boolean;
       compact?: Compact;
     },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireTask> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTask>> {
     const qs: string[] = [`project=${encodeURIComponent(params.project)}`];
     if (params.task !== undefined) qs.push(`task=${encodeURIComponent(params.task)}`);
     if (params.position) qs.push(`position=${params.position}`);
@@ -1615,11 +1643,15 @@ export class QuireClient {
     if (params.compact) qs.push("return=compact");
     return this.fetch(`/task/transfer/${taskOid}?${qs.join("&")}`, {
       method: "PUT",
-    }) as Promise<Compact extends true ? QuireCompactRef : QuireTask>;
+    });
   }
 
-  async completeTask(taskOid: string): Promise<QuireTask> {
-    return this.fetch<QuireTask>(`/task/${taskOid}`, {
+  async completeTask<const Compact extends boolean = false>(
+    taskOid: string,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTask>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/task/${taskOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify({ status: 100 }),
     });
@@ -2009,8 +2041,12 @@ export class QuireClient {
   // (including subtasks — verified by T17c in tests/quire_api/task.test.ts).
   // Counts against the per-plan task limit: beyond it, 402 with body `code`
   // 469 since Oct 30 2026, where it was 200 with the task still removed.
-  async undoRemoveTask(taskOid: string): Promise<QuireTask> {
-    return this.fetch<QuireTask>(`/task/undo-remove/${taskOid}`, {
+  async undoRemoveTask<const Compact extends boolean = false>(
+    taskOid: string,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTask>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/task/undo-remove/${taskOid}${qs}`, {
       method: "PUT",
     });
   }
@@ -2114,7 +2150,7 @@ export class QuireClient {
         asUser?: boolean;
       };
     },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireApproval> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireApproval>> {
     const qs = new URLSearchParams({ state: body.state });
     if (body.category !== undefined) qs.set("category", body.category);
     if (body.compact) qs.set("return", "compact");
@@ -2124,7 +2160,7 @@ export class QuireClient {
         method: "POST",
         ...(body.comment ? { body: JSON.stringify(body.comment) } : {}),
       },
-    ) as Promise<Compact extends true ? QuireCompactRef : QuireApproval>;
+    );
   }
 
   async revokeTaskApproval(taskOid: string): Promise<void> {
@@ -2145,7 +2181,7 @@ export class QuireClient {
     return this.fetch<QuireTag>(`/tag/${tagOid}`);
   }
 
-  async updateTag(
+  async updateTag<const Compact extends boolean = false>(
     tagOid: string,
     body: {
       name?: string;
@@ -2160,14 +2196,16 @@ export class QuireClient {
       // the project must belong to the tag's organization, else 404.
       project?: string;
     },
-  ): Promise<QuireTag> {
-    return this.fetch<QuireTag>(`/tag/${tagOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTag>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/tag/${tagOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(body),
     });
   }
 
-  async createTag(
+  async createTag<const Compact extends boolean = false>(
     projectOid: string,
     body: {
       name: string;
@@ -2177,8 +2215,10 @@ export class QuireClient {
       // limited to the project. Change it later with updateTag.
       global?: boolean;
     },
-  ): Promise<QuireTag> {
-    return this.fetch<QuireTag>(`/tag/${projectOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireTag>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/tag/${projectOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -2203,7 +2243,7 @@ export class QuireClient {
     return this.fetch<QuireSublist>(`/sublist/${sublistOid}`);
   }
 
-  async createSublist(
+  async createSublist<const Compact extends boolean = false>(
     ownerType: string,
     ownerOid: string,
     body: {
@@ -2244,14 +2284,16 @@ export class QuireClient {
       // set it is always hidden, so `false` is `400` and `true` a no-op.
       private?: boolean;
     },
-  ): Promise<QuireSublist> {
-    return this.fetch<QuireSublist>(`/sublist/${ownerType}/${ownerOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireSublist, "oid" | "id">, QuireSublist>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/sublist/${ownerType}/${ownerOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
 
-  async updateSublist(
+  async updateSublist<const Compact extends boolean = false>(
     sublistOid: string,
     body: {
       name?: string;
@@ -2270,8 +2312,10 @@ export class QuireClient {
       // set it is always hidden, so `false` is `400` and `true` a no-op.
       private?: boolean;
     },
-  ): Promise<QuireSublist> {
-    return this.fetch<QuireSublist>(`/sublist/${sublistOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireSublist, "oid" | "id">, QuireSublist>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/sublist/${sublistOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(body),
     });
@@ -2281,8 +2325,12 @@ export class QuireClient {
     await this.fetch<void>(`/sublist/${sublistOid}`, { method: "DELETE" });
   }
 
-  async undoRemoveSublist(sublistOid: string): Promise<QuireSublist> {
-    return this.fetch<QuireSublist>(`/sublist/undo-remove/${sublistOid}`, {
+  async undoRemoveSublist<const Compact extends boolean = false>(
+    sublistOid: string,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireSublist, "oid" | "id">, QuireSublist>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/sublist/undo-remove/${sublistOid}${qs}`, {
       method: "PUT",
     });
   }
@@ -2297,11 +2345,13 @@ export class QuireClient {
   // membership — `/task/move` only reparents within the task tree and
   // returns a generic 400 when handed a sublist OID. See:
   //   boeneo/server/lib/src/api/sublist_api.dart
-  async updateSublistMembership(
+  async updateSublistMembership<const Compact extends boolean = false>(
     sublistOid: string,
     changes: { task: string; exclude?: boolean; single?: boolean }[],
-  ): Promise<QuireSublist> {
-    return this.fetch<QuireSublist>(`/sublist/${sublistOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireSublist, "oid" | "id">, QuireSublist>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/sublist/${sublistOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify({ changes }),
     });
@@ -2326,7 +2376,7 @@ export class QuireClient {
     taskOid: string,
     text: string,
     options?: { compact?: Compact; pinned?: boolean; asUser?: boolean },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireComment> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireComment>> {
     const qs = options?.compact ? "?return=compact" : "";
     return this.fetch(`/comment/${taskOid}${qs}`, {
       method: "POST",
@@ -2335,7 +2385,7 @@ export class QuireClient {
         pinned: options?.pinned,
         asUser: options?.asUser,
       }),
-    }) as Promise<Compact extends true ? QuireCompactRef : QuireComment>;
+    });
   }
 
   async addChatComment<const Compact extends boolean = false>(
@@ -2346,13 +2396,13 @@ export class QuireClient {
       asUser?: boolean;
       compact?: Compact;
     },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireComment> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireComment>> {
     const { compact, ...wire } = body;
     const qs = compact ? "?return=compact" : "";
     return this.fetch(`/comment/chat/${chatOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(wire),
-    }) as Promise<Compact extends true ? QuireCompactRef : QuireComment>;
+    });
   }
 
   // `asUser: true` records the app, not the authorizing user, as the one
@@ -2366,13 +2416,13 @@ export class QuireClient {
       asUser?: boolean;
       compact?: Compact;
     },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireComment> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireComment>> {
     const { compact, ...wire } = body;
     const qs = compact ? "?return=compact" : "";
     return this.fetch(`/comment/${commentOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(wire),
-    }) as Promise<Compact extends true ? QuireCompactRef : QuireComment>;
+    });
   }
 
   async deleteComment(commentOid: string): Promise<void> {
@@ -2381,8 +2431,12 @@ export class QuireClient {
 
   // Comment undo-remove is the only variant NOT subject to a per-type
   // creation quota per the Apr 22 2026 changelog.
-  async undoRemoveComment(commentOid: string): Promise<QuireComment> {
-    return this.fetch<QuireComment>(`/comment/undo-remove/${commentOid}`, {
+  async undoRemoveComment<const Compact extends boolean = false>(
+    commentOid: string,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireComment>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/comment/undo-remove/${commentOid}${qs}`, {
       method: "PUT",
     });
   }
@@ -2447,28 +2501,32 @@ export class QuireClient {
   // update: create used to be 400, and update 200 with nothing changed.
   // The value of `0` (the initial status) and `100` (completed) can't
   // change.
-  async createStatus(
+  async createStatus<const Compact extends boolean = false>(
     projectIdOrOid: string,
     body: { name: string; color: string; value: number },
-  ): Promise<QuireStatus> {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireStatus, "value">, QuireStatus>> {
+    const qs = options?.compact ? "?return=compact" : "";
     const path = looksLikeOid(projectIdOrOid)
-      ? `/status/${projectIdOrOid}`
-      : `/status/id/${encodeURIComponent(projectIdOrOid)}`;
-    return this.fetch<QuireStatus>(path, {
+      ? `/status/${projectIdOrOid}${qs}`
+      : `/status/id/${encodeURIComponent(projectIdOrOid)}${qs}`;
+    return this.fetch(path, {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
 
-  async updateStatus(
+  async updateStatus<const Compact extends boolean = false>(
     projectIdOrOid: string,
     value: number,
     body: { name?: string; color?: string; value?: number },
-  ): Promise<QuireStatus> {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireStatus, "value">, QuireStatus>> {
+    const qs = options?.compact ? "?return=compact" : "";
     const path = looksLikeOid(projectIdOrOid)
-      ? `/status/${projectIdOrOid}/${value}`
-      : `/status/id/${encodeURIComponent(projectIdOrOid)}/${value}`;
-    return this.fetch<QuireStatus>(path, {
+      ? `/status/${projectIdOrOid}/${value}${qs}`
+      : `/status/id/${encodeURIComponent(projectIdOrOid)}/${value}${qs}`;
+    return this.fetch(path, {
       method: "PUT",
       body: JSON.stringify(body),
     });
@@ -2514,7 +2572,7 @@ export class QuireClient {
     );
   }
 
-  async createDocument(
+  async createDocument<const Compact extends boolean = false>(
     ownerType: string,
     ownerOid: string,
     body: {
@@ -2545,14 +2603,16 @@ export class QuireClient {
       // set it is always hidden, so `false` is `400` and `true` a no-op.
       private?: boolean;
     },
-  ): Promise<QuireDocument> {
-    return this.fetch<QuireDocument>(`/doc/${ownerType}/${ownerOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireDocument, "oid" | "id">, QuireDocument>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/doc/${ownerType}/${ownerOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
 
-  async updateDocument(
+  async updateDocument<const Compact extends boolean = false>(
     docOid: string,
     body: {
       name?: string;
@@ -2576,8 +2636,10 @@ export class QuireClient {
       addFollowers?: string[];
       removeFollowers?: string[];
     },
-  ): Promise<QuireDocument> {
-    return this.fetch<QuireDocument>(`/doc/${docOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireDocument, "oid" | "id">, QuireDocument>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/doc/${docOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(body),
     });
@@ -2587,8 +2649,12 @@ export class QuireClient {
     await this.fetch<void>(`/doc/${docOid}`, { method: "DELETE" });
   }
 
-  async undoRemoveDocument(docOid: string): Promise<QuireDocument> {
-    return this.fetch<QuireDocument>(`/doc/undo-remove/${docOid}`, {
+  async undoRemoveDocument<const Compact extends boolean = false>(
+    docOid: string,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireDocument, "oid" | "id">, QuireDocument>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/doc/undo-remove/${docOid}${qs}`, {
       method: "PUT",
     });
   }
@@ -2605,7 +2671,7 @@ export class QuireClient {
     return this.fetch<QuireChat>(`/chat/${chatOid}`);
   }
 
-  async createChat(
+  async createChat<const Compact extends boolean = false>(
     ownerType: string,
     ownerOid: string,
     body: {
@@ -2635,8 +2701,10 @@ export class QuireClient {
       // set it is always hidden, so `false` is `400` and `true` a no-op.
       private?: boolean;
     },
-  ): Promise<QuireChat> {
-    return this.fetch<QuireChat>(`/chat/${ownerType}/${ownerOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireChat, "oid" | "id">, QuireChat>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/chat/${ownerType}/${ownerOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -2651,7 +2719,7 @@ export class QuireClient {
     );
   }
 
-  async updateChat(
+  async updateChat<const Compact extends boolean = false>(
     chatOid: string,
     body: {
       name?: string;
@@ -2674,8 +2742,10 @@ export class QuireClient {
       addFollowers?: string[];
       removeFollowers?: string[];
     },
-  ): Promise<QuireChat> {
-    return this.fetch<QuireChat>(`/chat/${chatOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireChat, "oid" | "id">, QuireChat>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/chat/${chatOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(body),
     });
@@ -2689,8 +2759,12 @@ export class QuireClient {
     await this.fetch<void>(`/chat/${chatOid}`, { method: "DELETE" });
   }
 
-  async undoRemoveChat(chatOid: string): Promise<QuireChat> {
-    return this.fetch<QuireChat>(`/chat/undo-remove/${chatOid}`, {
+  async undoRemoveChat<const Compact extends boolean = false>(
+    chatOid: string,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireChat, "oid" | "id">, QuireChat>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/chat/undo-remove/${chatOid}${qs}`, {
       method: "PUT",
     });
   }
@@ -2727,7 +2801,7 @@ export class QuireClient {
     return this.fetch<QuireInsight>(`/insight/${insightOid}`);
   }
 
-  async createInsight(
+  async createInsight<const Compact extends boolean = false>(
     ownerType: QuireInsightOwnerType,
     ownerOid: string,
     body: {
@@ -2752,14 +2826,16 @@ export class QuireClient {
       // set it is always hidden, so `false` is `400` and `true` a no-op.
       private?: boolean;
     },
-  ): Promise<QuireInsight> {
-    return this.fetch<QuireInsight>(`/insight/${ownerType}/${ownerOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireInsight, "oid" | "id">, QuireInsight>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/insight/${ownerType}/${ownerOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
 
-  async updateInsight(
+  async updateInsight<const Compact extends boolean = false>(
     insightOid: string,
     body: {
       name?: string;
@@ -2774,8 +2850,10 @@ export class QuireClient {
       // set it is always hidden, so `false` is `400` and `true` a no-op.
       private?: boolean;
     },
-  ): Promise<QuireInsight> {
-    return this.fetch<QuireInsight>(`/insight/${insightOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireInsight, "oid" | "id">, QuireInsight>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/insight/${insightOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(body),
     });
@@ -2787,8 +2865,12 @@ export class QuireClient {
 
   // Counts against the insight creation quota per the Apr 22 2026
   // changelog; may return 469 ecQuotaExceeded.
-  async undoRemoveInsight(insightOid: string): Promise<QuireInsight> {
-    return this.fetch<QuireInsight>(`/insight/undo-remove/${insightOid}`, {
+  async undoRemoveInsight<const Compact extends boolean = false>(
+    insightOid: string,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireInsight, "oid" | "id">, QuireInsight>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/insight/undo-remove/${insightOid}${qs}`, {
       method: "PUT",
     });
   }
@@ -2819,45 +2901,53 @@ export class QuireClient {
   // test suite at ../boeneo/web/test/api/insight_test.dart).
   // -----------------------------------------------------------------------
 
-  async addInsightField(
+  async addInsightField<const Compact extends boolean = false>(
     insightOid: string,
     body: { name: string; type: string; [key: string]: unknown } & QuireFieldAccess,
-  ): Promise<QuireFieldDefinition> {
-    return this.fetch<QuireFieldDefinition>(`/insight/add-field/${insightOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireFieldDefinition, "name">, QuireFieldDefinition>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/insight/add-field/${insightOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
   }
 
-  async updateInsightField(
+  async updateInsightField<const Compact extends boolean = false>(
     insightOid: string,
     fieldName: string,
     body: QuireFieldAccess & Record<string, unknown>,
-  ): Promise<QuireFieldDefinition> {
-    return this.fetch<QuireFieldDefinition>(
-      `/insight/update-field/${insightOid}${fieldNameQuery(fieldName)}`,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireFieldDefinition, "name">, QuireFieldDefinition>> {
+    const qs = options?.compact ? "&return=compact" : "";
+    return this.fetch(
+      `/insight/update-field/${insightOid}${fieldNameQuery(fieldName)}${qs}`,
       { method: "PUT", body: JSON.stringify(body) },
     );
   }
 
-  async renameInsightField(
+  async renameInsightField<const Compact extends boolean = false>(
     insightOid: string,
     fieldName: string,
     newName: string,
-  ): Promise<QuireFieldDefinition> {
-    return this.fetch<QuireFieldDefinition>(
-      `/insight/rename-field/${insightOid}${fieldNameQuery(fieldName, { "new-name": newName })}`,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireFieldDefinition, "name">, QuireFieldDefinition>> {
+    const qs = options?.compact ? "&return=compact" : "";
+    return this.fetch(
+      `/insight/rename-field/${insightOid}${fieldNameQuery(fieldName, { "new-name": newName })}${qs}`,
       { method: "PUT" },
     );
   }
 
-  async moveInsightField(
+  async moveInsightField<const Compact extends boolean = false>(
     insightOid: string,
     fieldName: string,
     before?: string | null,
-  ): Promise<QuireFieldDefinition> {
-    return this.fetch<QuireFieldDefinition>(
-      `/insight/move-field/${insightOid}${fieldNameQuery(fieldName, before ? { before } : {})}`,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireFieldDefinition, "name">, QuireFieldDefinition>> {
+    const qs = options?.compact ? "&return=compact" : "";
+    return this.fetch(
+      `/insight/move-field/${insightOid}${fieldNameQuery(fieldName, before ? { before } : {})}${qs}`,
       { method: "PUT" },
     );
   }
@@ -2906,7 +2996,7 @@ export class QuireClient {
     );
   }
 
-  async createDashboard(
+  async createDashboard<const Compact extends boolean = false>(
     ownerType: QuireDashboardOwnerType,
     ownerOid: string,
     body: {
@@ -2930,8 +3020,10 @@ export class QuireClient {
       // set it is always hidden, so `false` is `400` and `true` a no-op.
       private?: boolean;
     },
-  ): Promise<QuireDashboard> {
-    return this.fetch<QuireDashboard>(`/dashboard/${ownerType}/${ownerOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireDashboard, "oid" | "id">, QuireDashboard>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/dashboard/${ownerType}/${ownerOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -2939,7 +3031,7 @@ export class QuireClient {
 
   // Set `archived: true` / `false` to archive or unarchive. A dashboard has
   // no `start` / `due` — only a sublist does — and sending either is 400.
-  async updateDashboard(
+  async updateDashboard<const Compact extends boolean = false>(
     dashboardOid: string,
     body: {
       id?: string;
@@ -2954,8 +3046,10 @@ export class QuireClient {
       // set it is always hidden, so `false` is `400` and `true` a no-op.
       private?: boolean;
     },
-  ): Promise<QuireDashboard> {
-    return this.fetch<QuireDashboard>(`/dashboard/${dashboardOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireDashboard, "oid" | "id">, QuireDashboard>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/dashboard/${dashboardOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(body),
     });
@@ -2967,9 +3061,13 @@ export class QuireClient {
 
   // Idempotent; subject to the same per-owner quota as create (402 when
   // the plan limit is reached).
-  async undoRemoveDashboard(dashboardOid: string): Promise<QuireDashboard> {
-    return this.fetch<QuireDashboard>(
-      `/dashboard/undo-remove/${dashboardOid}`,
+  async undoRemoveDashboard<const Compact extends boolean = false>(
+    dashboardOid: string,
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, Pick<QuireDashboard, "oid" | "id">, QuireDashboard>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(
+      `/dashboard/undo-remove/${dashboardOid}${qs}`,
       { method: "PUT" },
     );
   }
@@ -3037,12 +3135,12 @@ export class QuireClient {
     ownerOid: string,
     body: QuireCreateReminderBody,
     options?: { compact?: Compact },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireReminder> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireReminder>> {
     const qs = options?.compact ? "?return=compact" : "";
     return this.fetch(`/reminder/${ownerType}/${ownerOid}${qs}`, {
       method: "POST",
       body: JSON.stringify(body),
-    }) as Promise<Compact extends true ? QuireCompactRef : QuireReminder>;
+    });
   }
 
   // ID-form create. For a task use createTaskReminderById instead — a task
@@ -3052,12 +3150,12 @@ export class QuireClient {
     ownerId: string,
     body: QuireCreateReminderBody,
     options?: { compact?: Compact },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireReminder> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireReminder>> {
     const qs = options?.compact ? "?return=compact" : "";
     return this.fetch(
       `/reminder/id/${ownerType}/${encodeURIComponent(ownerId)}${qs}`,
       { method: "POST", body: JSON.stringify(body) },
-    ) as Promise<Compact extends true ? QuireCompactRef : QuireReminder>;
+    );
   }
 
   async createTaskReminderById<const Compact extends boolean = false>(
@@ -3065,12 +3163,12 @@ export class QuireClient {
     taskId: string,
     body: QuireCreateReminderBody,
     options?: { compact?: Compact },
-  ): Promise<Compact extends true ? QuireCompactRef : QuireReminder> {
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireReminder>> {
     const qs = options?.compact ? "?return=compact" : "";
     return this.fetch(
       `/reminder/id/task/${encodeURIComponent(projectId)}/${encodeURIComponent(taskId)}${qs}`,
       { method: "POST", body: JSON.stringify(body) },
-    ) as Promise<Compact extends true ? QuireCompactRef : QuireReminder>;
+    );
   }
 
   async getReminder(reminderOid: string): Promise<QuireReminder> {
@@ -3121,7 +3219,7 @@ export class QuireClient {
   // Only `when`, `recurrence`, `leads` and `name` can be changed. `members`
   // and `partner` are create-only — recreate the reminder to change who can
   // see it.
-  async updateReminder(
+  async updateReminder<const Compact extends boolean = false>(
     reminderOid: string,
     body: {
       // Rejected with 400 on a reminder whose task has a start or due date
@@ -3135,8 +3233,10 @@ export class QuireClient {
       // Pass null to fall back to the default message.
       name?: string | null;
     },
-  ): Promise<QuireReminder> {
-    return this.fetch<QuireReminder>(`/reminder/${reminderOid}`, {
+    options?: { compact?: Compact },
+  ): Promise<CompactResult<Compact, QuireCompactRef, QuireReminder>> {
+    const qs = options?.compact ? "?return=compact" : "";
+    return this.fetch(`/reminder/${reminderOid}${qs}`, {
       method: "PUT",
       body: JSON.stringify(body),
     });

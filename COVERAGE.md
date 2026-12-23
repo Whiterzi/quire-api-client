@@ -23,7 +23,7 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `getOrganizationById` | `GET` | `/api/organization/id/{orgId}` |
 | `getOrganization` | `GET` | `/api/organization/{orgOid}` |
 | `getRateLimit` | `GET` | `/api/rate-limit/{orgOid}` |
-| `updateOrganization` | `PUT` | `/api/organization/{orgOid}` |
+| `updateOrganization` | `PUT` | `/api/organization/{orgOid}[?…]` |
 
 ## Projects
 
@@ -34,7 +34,7 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `getProject` | `GET` | `/api/project/{projectOid}` |
 | `getProjectById` | `GET` | `/api/project/id/{projectId}` |
 | `listProjectMembers` | `GET` | `/api/user/list/project/{projectOid}` |
-| `updateProject` | `PUT` | `/api/project/{projectOid}` |
+| `updateProject` | `PUT` | `/api/project/{projectOid}[?…]` |
 
 ## Project export
 
@@ -49,18 +49,18 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 
 | Method | HTTP | Endpoint |
 |---|---|---|
-| `addProjectField` | `POST` | `/api/project/add-field/{projectOid}` |
-| `updateProjectField` | `PUT` | `/api/project/update-field/{projectOid}?name={fieldName}` |
-| `renameProjectField` | `PUT` | `/api/project/rename-field/{projectOid}?name={fieldName}&new-name={newName}` |
-| `moveProjectField` | `PUT` | `/api/project/move-field/{projectOid}?name={fieldName}[&before={before}]` |
+| `addProjectField` | `POST` | `/api/project/add-field/{projectOid}[?…]` |
+| `updateProjectField` | `PUT` | `/api/project/update-field/{projectOid}?name={fieldName}[?…]` |
+| `renameProjectField` | `PUT` | `/api/project/rename-field/{projectOid}?name={fieldName}&new-name={newName}[?…]` |
+| `moveProjectField` | `PUT` | `/api/project/move-field/{projectOid}?name={fieldName}[&before={before}][?…]` |
 | `removeProjectField` | `DELETE` | `/api/project/remove-field/{projectOid}?name={fieldName}` |
 
 ## Project approval categories — Apr 24 2026
 
 | Method | HTTP | Endpoint |
 |---|---|---|
-| `addProjectApprovalCategory` | `POST` | `/api/project/add-appv-cat/{projectOid}` |
-| `updateProjectApprovalCategory` | `PUT` | `/api/project/update-appv-cat/{projectOid}/{categoryId}` |
+| `addProjectApprovalCategory` | `POST` | `/api/project/add-appv-cat/{projectOid}[?…]` |
+| `updateProjectApprovalCategory` | `PUT` | `/api/project/update-appv-cat/{projectOid}/{categoryId}[?…]` |
 | `removeProjectApprovalCategory` | `DELETE` | `/api/project/remove-appv-cat/{projectOid}/{categoryId}` |
 
 ## Tasks
@@ -91,7 +91,7 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `updateTask` | `PUT` | `/api/task/{taskOid}[?…]` |
 | `moveTask` | `PUT` | `/api/task/move/{taskOid}?…` |
 | `transferTask` | `PUT` | `/api/task/transfer/{taskOid}?…` |
-| `completeTask` | `PUT` | `/api/task/{taskOid}` |
+| `completeTask` | `PUT` | `/api/task/{taskOid}[?…]` |
 
 ## Bulk task endpoints (Apr 27 2026)
 
@@ -121,7 +121,7 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `attachTaskFile` | `POST` | `/api/task/attach/{taskOid}/{filename}[?…]` |
 | `attachTaskFileByProjectAndId` | `POST` | `/api/task/attach/id/{projectId}/{taskId}/{filename}[?…]` |
 | `attachCommentFile` | `POST` | `/api/comment/attach/{commentOid}/{filename}` |
-| `undoRemoveTask` | `PUT` | `/api/task/undo-remove/{taskOid}` |
+| `undoRemoveTask` | `PUT` | `/api/task/undo-remove/{taskOid}[?…]` |
 
 ## File download — Dec 9 2026
 
@@ -142,8 +142,8 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 |---|---|---|
 | `listTags` | `GET` | `/api/tag/list/{projectOid}` |
 | `getTag` | `GET` | `/api/tag/{tagOid}` |
-| `updateTag` | `PUT` | `/api/tag/{tagOid}` |
-| `createTag` | `POST` | `/api/tag/{projectOid}` |
+| `updateTag` | `PUT` | `/api/tag/{tagOid}[?…]` |
+| `createTag` | `POST` | `/api/tag/{projectOid}[?…]` |
 | `deleteTag` | `DELETE` | `/api/tag/{tagOid}` |
 
 ## Sublists
@@ -152,11 +152,11 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 |---|---|---|
 | `listSublists` | `GET` | `/api/sublist/list/{ownerType}/{ownerOid}` |
 | `getSublist` | `GET` | `/api/sublist/{sublistOid}` |
-| `createSublist` | `POST` | `/api/sublist/{ownerType}/{ownerOid}` |
-| `updateSublist` | `PUT` | `/api/sublist/{sublistOid}` |
+| `createSublist` | `POST` | `/api/sublist/{ownerType}/{ownerOid}[?…]` |
+| `updateSublist` | `PUT` | `/api/sublist/{sublistOid}[?…]` |
 | `deleteSublist` | `DELETE` | `/api/sublist/{sublistOid}` |
-| `undoRemoveSublist` | `PUT` | `/api/sublist/undo-remove/{sublistOid}` |
-| `updateSublistMembership` | `PUT` | `/api/sublist/{sublistOid}` |
+| `undoRemoveSublist` | `PUT` | `/api/sublist/undo-remove/{sublistOid}[?…]` |
+| `updateSublistMembership` | `PUT` | `/api/sublist/{sublistOid}[?…]` |
 
 ## Comments
 
@@ -168,7 +168,7 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `addChatComment` | `POST` | `/api/comment/chat/{chatOid}[?…]` |
 | `updateComment` | `PUT` | `/api/comment/{commentOid}[?…]` |
 | `deleteComment` | `DELETE` | `/api/comment/{commentOid}` |
-| `undoRemoveComment` | `PUT` | `/api/comment/undo-remove/{commentOid}` |
+| `undoRemoveComment` | `PUT` | `/api/comment/undo-remove/{commentOid}[?…]` |
 | `addCommentEmojis` | `POST` | `/api/comment/add-emoji/{commentOid}/{emojiList}` |
 | `removeCommentEmojis` | `DELETE` | `/api/comment/remove-emoji/{commentOid}/{emojiList}` |
 
@@ -180,10 +180,10 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `listStatuses` | `GET` | `/api/status/list/id/{projectIdOrOid}` |
 | `getStatus` | `GET` | `/api/status/{projectIdOrOid}/{value}` |
 | `getStatus` | `GET` | `/api/status/id/{projectIdOrOid}/{value}` |
-| `createStatus` | `POST` | `/api/status/{projectIdOrOid}` |
-| `createStatus` | `POST` | `/api/status/id/{projectIdOrOid}` |
-| `updateStatus` | `PUT` | `/api/status/{projectIdOrOid}/{value}` |
-| `updateStatus` | `PUT` | `/api/status/id/{projectIdOrOid}/{value}` |
+| `createStatus` | `POST` | `/api/status/{projectIdOrOid}[?…]` |
+| `createStatus` | `POST` | `/api/status/id/{projectIdOrOid}[?…]` |
+| `updateStatus` | `PUT` | `/api/status/{projectIdOrOid}/{value}[?…]` |
+| `updateStatus` | `PUT` | `/api/status/id/{projectIdOrOid}/{value}[?…]` |
 | `deleteStatus` | `DELETE` | `/api/status/{projectIdOrOid}/{value}` |
 | `deleteStatus` | `DELETE` | `/api/status/id/{projectIdOrOid}/{value}` |
 
@@ -201,10 +201,10 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `listDocuments` | `GET` | `/api/doc/list/{ownerType}/{ownerOid}` |
 | `getDocument` | `GET` | `/api/doc/{docOid}` |
 | `getDocumentByProjectAndId` | `GET` | `/api/doc/id/project/{projectId}/{docId}` |
-| `createDocument` | `POST` | `/api/doc/{ownerType}/{ownerOid}` |
-| `updateDocument` | `PUT` | `/api/doc/{docOid}` |
+| `createDocument` | `POST` | `/api/doc/{ownerType}/{ownerOid}[?…]` |
+| `updateDocument` | `PUT` | `/api/doc/{docOid}[?…]` |
 | `deleteDocument` | `DELETE` | `/api/doc/{docOid}` |
-| `undoRemoveDocument` | `PUT` | `/api/doc/undo-remove/{docOid}` |
+| `undoRemoveDocument` | `PUT` | `/api/doc/undo-remove/{docOid}[?…]` |
 
 ## Chats
 
@@ -212,12 +212,12 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 |---|---|---|
 | `listChats` | `GET` | `/api/chat/list/{ownerType}/{ownerOid}` |
 | `getChat` | `GET` | `/api/chat/{chatOid}` |
-| `createChat` | `POST` | `/api/chat/{ownerType}/{ownerOid}` |
+| `createChat` | `POST` | `/api/chat/{ownerType}/{ownerOid}[?…]` |
 | `getChatByProjectAndId` | `GET` | `/api/chat/id/project/{projectId}/{chatId}` |
-| `updateChat` | `PUT` | `/api/chat/{chatOid}` |
+| `updateChat` | `PUT` | `/api/chat/{chatOid}[?…]` |
 | `listChatComments` | `GET` | `/api/comment/list/chat/{chatOid}` |
 | `deleteChat` | `DELETE` | `/api/chat/{chatOid}` |
-| `undoRemoveChat` | `PUT` | `/api/chat/undo-remove/{chatOid}` |
+| `undoRemoveChat` | `PUT` | `/api/chat/undo-remove/{chatOid}[?…]` |
 
 ## Insight views — Apr 22 2026
 
@@ -226,20 +226,20 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `listInsights` | `GET` | `/api/insight/list/{projectOid}` |
 | `listInsights` | `GET` | `/api/insight/list/{ownerType}/{ownerOid}` |
 | `getInsight` | `GET` | `/api/insight/{insightOid}` |
-| `createInsight` | `POST` | `/api/insight/{ownerType}/{ownerOid}` |
-| `updateInsight` | `PUT` | `/api/insight/{insightOid}` |
+| `createInsight` | `POST` | `/api/insight/{ownerType}/{ownerOid}[?…]` |
+| `updateInsight` | `PUT` | `/api/insight/{insightOid}[?…]` |
 | `deleteInsight` | `DELETE` | `/api/insight/{insightOid}` |
-| `undoRemoveInsight` | `PUT` | `/api/insight/undo-remove/{insightOid}` |
+| `undoRemoveInsight` | `PUT` | `/api/insight/undo-remove/{insightOid}[?…]` |
 | `runInsight` | `GET` | `/api/insight/run/{insightOid}[?…]` |
 
 ## Insight custom-field definitions — Apr 22 2026
 
 | Method | HTTP | Endpoint |
 |---|---|---|
-| `addInsightField` | `POST` | `/api/insight/add-field/{insightOid}` |
-| `updateInsightField` | `PUT` | `/api/insight/update-field/{insightOid}?name={fieldName}` |
-| `renameInsightField` | `PUT` | `/api/insight/rename-field/{insightOid}?name={fieldName}&new-name={newName}` |
-| `moveInsightField` | `PUT` | `/api/insight/move-field/{insightOid}?name={fieldName}[&before={before}]` |
+| `addInsightField` | `POST` | `/api/insight/add-field/{insightOid}[?…]` |
+| `updateInsightField` | `PUT` | `/api/insight/update-field/{insightOid}?name={fieldName}[?…]` |
+| `renameInsightField` | `PUT` | `/api/insight/rename-field/{insightOid}?name={fieldName}&new-name={newName}[?…]` |
+| `moveInsightField` | `PUT` | `/api/insight/move-field/{insightOid}?name={fieldName}[&before={before}][?…]` |
 | `removeInsightField` | `DELETE` | `/api/insight/remove-field/{insightOid}?name={fieldName}` |
 
 ## Dashboards — Jul 20 2026
@@ -249,10 +249,10 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `listDashboards` | `GET` | `/api/dashboard/list/{ownerType}/{ownerOid}` |
 | `getDashboard` | `GET` | `/api/dashboard/{dashboardOid}` |
 | `getDashboardById` | `GET` | `/api/dashboard/id/{ownerType}/{ownerId}/{dashboardId}` |
-| `createDashboard` | `POST` | `/api/dashboard/{ownerType}/{ownerOid}` |
-| `updateDashboard` | `PUT` | `/api/dashboard/{dashboardOid}` |
+| `createDashboard` | `POST` | `/api/dashboard/{ownerType}/{ownerOid}[?…]` |
+| `updateDashboard` | `PUT` | `/api/dashboard/{dashboardOid}[?…]` |
 | `deleteDashboard` | `DELETE` | `/api/dashboard/{dashboardOid}` |
-| `undoRemoveDashboard` | `PUT` | `/api/dashboard/undo-remove/{dashboardOid}` |
+| `undoRemoveDashboard` | `PUT` | `/api/dashboard/undo-remove/{dashboardOid}[?…]` |
 
 ## Notifications
 
@@ -271,7 +271,7 @@ Generated from 136 client methods covering 143 endpoints across 27 sections.
 | `listReminders` | `GET` | `/api/reminder/list/{ownerType}/{ownerOid}[?…]` |
 | `listRemindersById` | `GET` | `/api/reminder/list/id/{ownerType}/{ownerId}[?…]` |
 | `listTaskRemindersById` | `GET` | `/api/reminder/list/id/task/{projectId}/{taskId}[?…]` |
-| `updateReminder` | `PUT` | `/api/reminder/{reminderOid}` |
+| `updateReminder` | `PUT` | `/api/reminder/{reminderOid}[?…]` |
 | `deleteReminder` | `DELETE` | `/api/reminder/{reminderOid}` |
 
 ## Storage

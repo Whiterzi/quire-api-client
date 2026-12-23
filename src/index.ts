@@ -68,6 +68,7 @@ export type {
   QuireComment,
   QuireCommentEmoji,
   QuireCompactRef,
+  QuireCompactTaskItem,
   QuireDashboard,
   QuireDashboardOwnerType,
   QuireDocument,

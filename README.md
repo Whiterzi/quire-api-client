@@ -154,7 +154,7 @@ The logger interface is `{ error, info, debug?, warn? }` — any structural matc
 
 ## Search filters
 
-`searchTasks` (project), `searchTasksInOrganization`, and `searchTasksInFolder` all accept the same `QuireTaskSearchParams` shape. See the [interface in `src/client.ts`](src/client.ts#L112-L198) for the full field list and per-field JSDoc; this section covers the grammar shared across many fields.
+`searchTasks` (project), `searchTasksInOrganization`, and `searchTasksInFolder` all accept the same `QuireTaskSearchParams` shape. See the [interface in `src/client.ts`](src/client.ts#L113-L199) for the full field list and per-field JSDoc; this section covers the grammar shared across many fields.
 
 `createdBy` and `sourceRef` go out as `?created-by=` and `?source-ref=`, the names the API doc gives since Oct 30 2026. `sourceRef` takes a key of a task's `sourceRef` object and matches the tasks that have it, whatever its value.
 
@@ -235,6 +235,26 @@ const recent = await client.searchTasks(projectOid, {
 ```
 
 `modified` defaults to `"7d"` if omitted; pass `modified: false` to search the full history. The response isn't sorted by modified time — sort client-side on `QuireTask.modified` if you need most-recent-first.
+
+## Compact responses
+
+Pass `compact: true` when you create, update, move or restore one of the records below and only need its identifiers. Quire then skips reloading and rendering the record, and the result type narrows to match. `listTasks` and `listSubtasks` take it too.
+
+```ts
+const { oid } = await client.createSublist("project", projectOid, { name: "Sprint 12" }, { compact: true });
+
+const refs = await client.listTasks(projectOid, { compact: true });   // { oid, id, cursor? }[]
+```
+
+| Record | Compact result |
+|---|---|
+| Task, organization, project, sublist, document, chat, insight, dashboard | `{ oid, id }` |
+| Comment, reminder, tag | `{ oid }` |
+| Custom field | `{ name }` |
+| Approval category | `{ id }` |
+| Status | `{ value }` |
+
+`listTaskTree` and the bulk create, update and approve methods take `return: "compact"` instead, which doesn't narrow the result type. `bulkMoveTasks` and `bulkTransferTasks` are compact by default: pass `return: "full"` for the records.
 
 ## Followers
 

@@ -5,6 +5,12 @@ import {
   QuireAuthRevokedError,
   QuireTokenRefreshError,
 } from "../errors.js";
+import type {
+  QuireChat,
+  QuireCompactRef,
+  QuireCompactTaskItem,
+  QuireTask,
+} from "../types.js";
 
 const FAR_FUTURE = Date.now() + 60 * 60 * 1000;
 const NEAR_EXPIRY = Date.now() + 60 * 1000; // inside the 5-min refresh window
@@ -888,6 +894,109 @@ describe("single-resource writes accept ?return=compact (May 22 2026)", () => {
     void _fullName;
     void _compactOid;
     void _explicitName;
+  });
+});
+
+describe("compact on the other writes and the task lists", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn().mockImplementation(async () => jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const c = new QuireClient({ tokens: mkTokens(), apiServer });
+  const body = { name: "N" };
+  const field = { name: "F", type: "text" };
+  type Options = { compact?: boolean };
+
+  // Path without `?return=`, and the call. Those in `queried` have a query.
+  const plain: [string, (o?: Options) => Promise<unknown>][] = [
+    ["/organization/o", (o) => c.updateOrganization("o", body, o)],
+    ["/project/p", (o) => c.updateProject("p", body, o)],
+    ["/project/add-field/p", (o) => c.addProjectField("p", field, o)],
+    ["/project/add-appv-cat/p", (o) => c.addProjectApprovalCategory("p", { id: "a", name: "A" }, o)],
+    ["/project/update-appv-cat/p/a", (o) => c.updateProjectApprovalCategory("p", "a", body, o)],
+    ["/task/list/p", (o) => c.listTasks("p", o)],
+    ["/task/list/t", (o) => c.listSubtasks("t", o)],
+    ["/task/t", (o) => c.completeTask("t", o)],
+    ["/task/undo-remove/t", (o) => c.undoRemoveTask("t", o)],
+    ["/tag/p", (o) => c.createTag("p", body, o)],
+    ["/tag/g", (o) => c.updateTag("g", body, o)],
+    ["/sublist/project/p", (o) => c.createSublist("project", "p", body, o)],
+    ["/sublist/s", (o) => c.updateSublist("s", body, o)],
+    ["/sublist/s", (o) => c.updateSublistMembership("s", [{ task: "t" }], o)],
+    ["/sublist/undo-remove/s", (o) => c.undoRemoveSublist("s", o)],
+    ["/comment/undo-remove/m", (o) => c.undoRemoveComment("m", o)],
+    ["/status/id/my_prj", (o) => c.createStatus("my_prj", { name: "S", color: "37", value: 50 }, o)],
+    ["/status/id/my_prj/50", (o) => c.updateStatus("my_prj", 50, body, o)],
+    ["/doc/project/p", (o) => c.createDocument("project", "p", body, o)],
+    ["/doc/d", (o) => c.updateDocument("d", body, o)],
+    ["/doc/undo-remove/d", (o) => c.undoRemoveDocument("d", o)],
+    ["/chat/project/p", (o) => c.createChat("project", "p", body, o)],
+    ["/chat/h", (o) => c.updateChat("h", body, o)],
+    ["/chat/undo-remove/h", (o) => c.undoRemoveChat("h", o)],
+    ["/insight/project/p", (o) => c.createInsight("project", "p", body, o)],
+    ["/insight/i", (o) => c.updateInsight("i", body, o)],
+    ["/insight/undo-remove/i", (o) => c.undoRemoveInsight("i", o)],
+    ["/insight/add-field/i", (o) => c.addInsightField("i", field, o)],
+    ["/dashboard/project/p", (o) => c.createDashboard("project", "p", body, o)],
+    ["/dashboard/b", (o) => c.updateDashboard("b", body, o)],
+    ["/dashboard/undo-remove/b", (o) => c.undoRemoveDashboard("b", o)],
+    ["/reminder/r", (o) => c.updateReminder("r", body, o)],
+  ];
+  const queried: [string, (o?: Options) => Promise<unknown>][] = [
+    ["/project/update-field/p?name=F", (o) => c.updateProjectField("p", "F", {}, o)],
+    ["/project/rename-field/p?name=F&new-name=G", (o) => c.renameProjectField("p", "F", "G", o)],
+    ["/project/move-field/p?name=F&before=E", (o) => c.moveProjectField("p", "F", "E", o)],
+    ["/project/move-field/p?name=F", (o) => c.moveProjectField("p", "F", null, o)],
+    ["/insight/update-field/i?name=F", (o) => c.updateInsightField("i", "F", {}, o)],
+    ["/insight/rename-field/i?name=F&new-name=G", (o) => c.renameInsightField("i", "F", "G", o)],
+    ["/insight/move-field/i?name=F&before=E", (o) => c.moveInsightField("i", "F", "E", o)],
+  ];
+
+  it("send return=compact only when compact is true, and never in the body", async () => {
+    for (const [cases, separator] of [[plain, "?"], [queried, "&"]] as const) {
+      for (const [path, call] of cases) {
+        const sent = async (o?: Options): Promise<[string, unknown]> => {
+          await call(o);
+          const [url, init] = fetchMock.mock.calls.at(-1)! as [string, RequestInit];
+          return [url, init.body];
+        };
+        const [url, wire] = await sent();
+        expect(url).toBe(`https://quire.io/api${path}`);
+        expect(await sent({ compact: false })).toEqual([url, wire]);
+        expect(await sent({ compact: true })).toEqual([`${url}${separator}return=compact`, wire]);
+      }
+    }
+  });
+
+  it("listTasks composes compact with paging", async () => {
+    await c.listTasks("p", { status: "active", limit: 50, cursor: "k", compact: true });
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      "https://quire.io/api/task/list/p?status=active&limit=50&cursor=k&return=compact",
+    );
+  });
+
+  it("types the result by the literal, as the record's own identifiers", () => {
+    const compact = { compact: true } as const;
+    const types = async () => {
+      expectTypeOf(await c.updateChat("h", body)).toEqualTypeOf<QuireChat>();
+      expectTypeOf(await c.updateChat("h", body, { compact: false })).toEqualTypeOf<QuireChat>();
+      expectTypeOf(await c.updateChat("h", body, compact)).toEqualTypeOf<Pick<QuireChat, "oid" | "id">>();
+      expectTypeOf(await c.updateTag("g", body, compact)).toEqualTypeOf<QuireCompactRef>();
+      expectTypeOf(await c.updateStatus("p", 50, body, compact)).toEqualTypeOf<{ value: number }>();
+      expectTypeOf(await c.addProjectField("p", field, compact)).toEqualTypeOf<{ name: string }>();
+      expectTypeOf(await c.updateProjectApprovalCategory("p", "a", body, compact)).toEqualTypeOf<{ id: string }>();
+      expectTypeOf(await c.listTasks("p")).toEqualTypeOf<QuireTask[]>();
+      expectTypeOf(await c.listTasks("p", { limit: 50 })).toEqualTypeOf<QuireTask[]>();
+      expectTypeOf(await c.listTasks("p", compact)).toEqualTypeOf<QuireCompactTaskItem[]>();
+    };
+    void types;
   });
 });
 

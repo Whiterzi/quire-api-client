@@ -21,6 +21,15 @@
     - `createTag` takes `global`.
     - The create and update methods of sublists, documents and chats take `id`, `image` and `iconColor`, as those of insights and dashboards do, and `updateInsight` takes `id`.
     - `createSublist` and `createDocument` take `partner`.
+- **`compact` on the remaining writes and the task lists** — `{ compact: true }` sends `?return=compact`, and Quire answers with only the record's identifiers. It was on the main task and comment writes and on creating a reminder; now also on:
+    - the create, update and undo-remove methods of sublists, documents, chats, insights and dashboards, and `updateSublistMembership`: `{ oid, id }`
+    - `updateOrganization` and `updateProject`: `{ oid, id }`
+    - `completeTask` and `undoRemoveTask`: `{ oid, id }`; `undoRemoveComment`, `createTag`, `updateTag` and `updateReminder`: `{ oid }`
+    - the add, update, rename and move methods of project and insight fields: `{ name }`
+    - `addProjectApprovalCategory` and `updateProjectApprovalCategory`: `{ id }`; `createStatus` and `updateStatus`: `{ value }`
+    - `listTasks` and `listSubtasks`: `{ oid, id }` per task, plus the last one's `cursor`, exported as `QuireCompactTaskItem`
+
+    The result type follows the option, so calls without it are typed as before. These methods are generic now: `ReturnType<QuireClient["createTag"]>`, say, also covers the compact result; use `QuireTag`.
 - Without the new options and parameters, nothing changes on the wire, but for `bulkRemoveTasks` above.
 
 ## 1.2.13 — 2026-12-17
