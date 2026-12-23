@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatQuireError } from "../errors.js";
+import { QuireApiError, formatQuireError, quireApiError } from "../errors.js";
 
 describe("formatQuireError", () => {
   it("maps 469 to the quota / pricing hint", () => {
@@ -304,5 +304,38 @@ describe("formatQuireError", () => {
     ).toBe(
       "Quire API error 404 (not found — resource may have been deleted or the OID/ID is wrong)",
     );
+  });
+});
+
+describe("quireApiError", () => {
+  it("carries the status, the body's code and Retry-After, with formatQuireError's message", () => {
+    const body = JSON.stringify({ code: 429, message: "Too many requests." });
+    const err = quireApiError(429, body, "application/json", "/user/id/me", "90");
+
+    expect(err).toBeInstanceOf(QuireApiError);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.name).toBe("QuireApiError");
+    expect(err).toMatchObject({ status: 429, code: 429, retryAfter: 90 });
+    expect(err.message).toBe(
+      formatQuireError(429, body, "application/json", "/user/id/me", "90"),
+    );
+  });
+
+  it("keeps a code that differs from the status", () => {
+    const err = quireApiError(402, JSON.stringify({ code: 469 }), "application/json");
+    expect(err).toMatchObject({ status: 402, code: 469 });
+    expect(err.retryAfter).toBeUndefined();
+  });
+
+  it("has no code when the body isn't Quire's JSON", () => {
+    const err = quireApiError(404, "<!DOCTYPE html><html>...</html>", "text/html");
+    expect(err.status).toBe(404);
+    expect(err.code).toBeUndefined();
+  });
+
+  it("leaves retryAfter undefined for a Retry-After that isn't in seconds", () => {
+    for (const value of ["Wed, 23 Dec 2026 07:28:00 GMT", "", null]) {
+      expect(quireApiError(503, "", null, undefined, value).retryAfter).toBeUndefined();
+    }
   });
 });

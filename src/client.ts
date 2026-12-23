@@ -11,7 +11,7 @@
 import {
   QuireAuthRevokedError,
   QuireTokenRefreshError,
-  formatQuireError,
+  quireApiError,
 } from "./errors.js";
 import { looksLikeOid } from "./id-shape.js";
 import type {
@@ -91,6 +91,18 @@ export interface QuireClientOptions {
   logger?: QuireLogger;
   /** Extra HTTP headers merged into every request (e.g. `User-Agent`). Per-request headers take precedence. */
   headers?: Record<string, string>;
+  /**
+   * Give up on an API request after this many milliseconds (a positive
+   * integer): the call rejects with a `TimeoutError` (a `DOMException`). It
+   * counts the whole request: a token refresh, the retry after it, and
+   * reading the response. A method that sends several requests, such as
+   * `getMyTasks`, gives each its own.
+   *
+   * Omitted, there is no limit but `fetch`'s own. File uploads and downloads
+   * count too, and can take minutes: use a client without it for large files.
+   * A write that timed out may still have gone through.
+   */
+  timeout?: number;
 }
 
 // Query params accepted by /task/search, /task/search-organization, and
@@ -249,7 +261,8 @@ function toSearchQueryString(params: QuireTaskSearchParams): string {
 
 /**
  * One item of {@link QuireClient.bulkCreateTasks} /
- * {@link QuireClient.bulkCreateSubtasks}: a `createTask` body (`name`
+ * {@link QuireClient.bulkCreateSubtasks}, or of the `tasks` of a
+ * single-task create: a `createTask` body (`name`
  * required by the server), whose `tasks` may nest more items to create
  * a subtree. Custom-field values go in `customFields`, keyed by display
  * name, as on `createTask`; the client flattens them at every level.
@@ -277,9 +290,9 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 // named `customFields` (400 `Not allowed: customFields`). Every task write
 // path accepts the same flattened shape — this helper gives the tool-layer
 // ergonomic `{ customFields: {...} }` shape and rewrites it before send:
-// createTask / createSubtask / createTaskRelative / updateTask, and each
-// item of bulkCreateTasks / bulkCreateSubtasks (nested `tasks` included) /
-// bulkUpdateTasks.
+// createTask / createSubtask / createTaskRelative (nested `tasks` included) /
+// updateTask, and each item of bulkCreateTasks / bulkCreateSubtasks (nested
+// `tasks` included) / bulkUpdateTasks.
 //
 // A key given both at the top level and in `customFields` keeps its top-level
 // value, so `customFields` never overrides a body field such as `name`, or a
@@ -297,14 +310,14 @@ function flattenCustomFields<T extends { customFields?: Record<string, unknown> 
   return { ...(customFields ?? {}), ...rest };
 }
 
-// A bulk-add item's nested `tasks` are create bodies too, nesting further,
-// so flatten every level. An element that isn't an object is sent as is,
-// for Quire to reject with its `items[i]:` error.
-function flattenBulkCreateItem(item: unknown): unknown {
+// The nested `tasks` of a create body, single or bulk-add, are create bodies
+// too, nesting further, so flatten every level. An element that isn't an
+// object is sent as is, for Quire to reject.
+function flattenCreateItem(item: unknown): unknown {
   if (!isPlainObject(item)) return item;
   // Copied: flattenCustomFields hands back `item` itself when it leaves it as is.
   const flat: Record<string, unknown> = { ...flattenCustomFields(item) };
-  if (Array.isArray(item.tasks)) flat.tasks = item.tasks.map(flattenBulkCreateItem);
+  if (Array.isArray(item.tasks)) flat.tasks = item.tasks.map(flattenCreateItem);
   return flat;
 }
 
@@ -355,6 +368,25 @@ function listPagingQuery(options: QuireTaskListOptions): string {
   if (options.limit !== undefined) parts.push(`limit=${options.limit}`);
   if (options.cursor !== undefined)
     parts.push(`cursor=${encodeURIComponent(options.cursor)}`);
+  return parts.length > 0 ? `?${parts.join("&")}` : "";
+}
+
+export interface QuireProjectListOptions {
+  /** `true` lists archived projects too. Default false. */
+  archived?: boolean;
+  /**
+   * `true` lists only the projects the user can add tasks to, e.g. to pick
+   * where a new task goes. It leaves out those the user is in only as an
+   * external team's member. Default false. Sent as `?add-task=`.
+   */
+  addTask?: boolean;
+}
+
+function projectListQuery(options: QuireProjectListOptions): string {
+  const parts: string[] = [];
+  if (options.archived !== undefined)
+    parts.push(`archived=${options.archived}`);
+  if (options.addTask !== undefined) parts.push(`add-task=${options.addTask}`);
   return parts.length > 0 ? `?${parts.join("&")}` : "";
 }
 
@@ -503,6 +535,21 @@ function encodeCommentEmojis(
   return items.map(encodeURIComponent).join(",");
 }
 
+// `work`, or a rejection with the signal's reason once it aborts. For the
+// consumer's callbacks, which take no signal: they run on, so tokens a
+// refresh still gets are kept for the next call.
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    work
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 export class QuireClient {
   private tokens: QuireTokens;
   private readonly apiServer: string;
@@ -511,6 +558,7 @@ export class QuireClient {
   private onTokenRefresh?: OnTokenRefresh;
   private onAuthRevoked?: OnAuthRevoked;
   private readonly extraHeaders: Record<string, string>;
+  private readonly timeout?: number;
 
   constructor(options: QuireClientOptions) {
     this.tokens = options.tokens;
@@ -520,6 +568,17 @@ export class QuireClient {
     this.onTokenRefresh = options.onTokenRefresh;
     this.onAuthRevoked = options.onAuthRevoked;
     this.extraHeaders = options.headers ?? {};
+    // Checked here: AbortSignal.timeout would throw on each request instead,
+    // and Node runs a timer over 2^31-1 ms after 1 ms.
+    const { timeout } = options;
+    if (
+      timeout !== undefined &&
+      !(Number.isInteger(timeout) && timeout > 0 && timeout < 2 ** 31)
+    )
+      throw new RangeError(
+        `timeout must be a positive integer of milliseconds, below 2^31: ${timeout}`,
+      );
+    this.timeout = timeout;
   }
 
   /** Snapshot the current tokens (e.g. after an external rotation event). */
@@ -599,23 +658,32 @@ export class QuireClient {
   // the structured-object response shape every other endpoint has), and
   // `fetchFile()` the file download's. `allowNotModified` lets a `304`
   // through instead of throwing: only a download sends a conditional
-  // request.
+  // request. With `timeout`, one signal spans both attempts, and the body
+  // the caller reads: fetch ties the body to it as well.
   private async requestRaw(
     path: string,
     options: RequestInit = {},
     allowNotModified = false,
   ): Promise<Response> {
-    let res = await this.rawFetch(path, options, await this.getAccessToken());
+    const signal =
+      this.timeout !== undefined ? AbortSignal.timeout(this.timeout) : undefined;
+    if (signal) options = { ...options, signal };
+
+    let res = await this.rawFetch(
+      path,
+      options,
+      await untilAborted(this.getAccessToken(), signal),
+    );
 
     // 401 despite a non-expired access token means Quire invalidated it
     // out-of-band. Try one refresh + retry — tryRefresh throws
     // QuireAuthRevokedError if the refresh token is also dead. If the
     // refresh "succeeds" but Quire still 401s the retry, treat as revoked.
     if (res.status === 401) {
-      await this.tryRefresh();
+      await untilAborted(this.tryRefresh(), signal);
       res = await this.rawFetch(path, options, this.tokens.accessToken);
       if (res.status === 401) {
-        await this.onAuthRevoked?.();
+        await untilAborted(Promise.resolve(this.onAuthRevoked?.()), signal);
         throw new QuireAuthRevokedError();
       }
     }
@@ -629,9 +697,7 @@ export class QuireClient {
       const contentType = res.headers.get("content-type");
       const retryAfter = res.headers.get("retry-after");
       this.logger.error("quire api error", { status: res.status, path, body });
-      throw new Error(
-        formatQuireError(res.status, body, contentType, path, retryAfter),
-      );
+      throw quireApiError(res.status, body, contentType, path, retryAfter);
     }
 
     return res;
@@ -686,6 +752,13 @@ export class QuireClient {
 
   async getUser(userOid: string): Promise<QuireUser> {
     return this.fetch<QuireUser>(`/user/${userOid}`);
+  }
+
+  // The current user first, then their colleagues: all of them if the user
+  // granted the app access to contacts, else only those who authorized the
+  // app too. sendNotification's `recipients` are among these.
+  async listUsers(): Promise<QuireUser[]> {
+    return this.fetch<QuireUser[]>("/user/list");
   }
 
   // -----------------------------------------------------------------------
@@ -748,12 +821,19 @@ export class QuireClient {
   // Projects
   // -----------------------------------------------------------------------
 
-  async listProjects(): Promise<QuireProject[]> {
-    return this.fetch<QuireProject[]>("/project/list");
+  async listProjects(
+    options: QuireProjectListOptions = {},
+  ): Promise<QuireProject[]> {
+    const qs = projectListQuery(options);
+    return this.fetch<QuireProject[]>(`/project/list${qs}`);
   }
 
-  async listProjectsByOrg(orgOid: string): Promise<QuireProject[]> {
-    return this.fetch<QuireProject[]>(`/project/list/${orgOid}`);
+  async listProjectsByOrg(
+    orgOid: string,
+    options: QuireProjectListOptions = {},
+  ): Promise<QuireProject[]> {
+    const qs = projectListQuery(options);
+    return this.fetch<QuireProject[]>(`/project/list/${orgOid}${qs}`);
   }
 
   async getProject(projectOid: string): Promise<QuireProject> {
@@ -1207,6 +1287,9 @@ export class QuireClient {
       due?: string;
       start?: string;
       priority?: string;
+      // One of the project's status values (listStatuses), 400 otherwise;
+      // 100 creates it completed. Default 0.
+      status?: number;
       tags?: string[];
       assignees?: string[];
       // Task followers (OID, ID, or email). Special values: `"me"` (current
@@ -1248,13 +1331,25 @@ export class QuireClient {
       // Custom-field values (Apr 24 2026 confirmed by TC1). Flattened into
       // top-level body keys by flattenCustomFields — same shape as updateTask.
       customFields?: Record<string, unknown>;
+      // Tasks that depend on this one, in the same project — see updateTask's
+      // `addSuccessors` for the element forms.
+      successors?: string[];
+      // Subtasks to create along with it, each a create body that may nest
+      // its own `tasks`; only the top-level task is returned. Every task
+      // costs a rate-limit unit: over 300 in all is 400, and over the plan's
+      // per-minute limit 402 with body `code` 469.
+      tasks?: QuireBulkCreateTaskItem[];
+      // `true` creates the task as the app instead of the authorizing user:
+      // `createdBy` is then the app. It covers the nested `tasks`; one with
+      // an `asUser` of its own must match, or 400.
+      asUser?: boolean;
     },
     options?: { compact?: Compact },
   ): Promise<Compact extends true ? QuireCompactRef : QuireTask> {
     const qs = options?.compact ? "?return=compact" : "";
     return this.fetch(`/task/${projectOid}${qs}`, {
       method: "POST",
-      body: JSON.stringify(flattenCustomFields(body)),
+      body: JSON.stringify(flattenCreateItem(body)),
     }) as Promise<Compact extends true ? QuireCompactRef : QuireTask>;
   }
 
@@ -1266,6 +1361,8 @@ export class QuireClient {
       due?: string;
       start?: string;
       priority?: string;
+      // See createTask.
+      status?: number;
       tags?: string[];
       assignees?: string[];
       // Task followers (OID, ID, or email). Special values: `"me"` (current
@@ -1284,13 +1381,16 @@ export class QuireClient {
       partner?: string;
       sourceRef?: Record<string, unknown>;
       customFields?: Record<string, unknown>;
+      successors?: string[];
+      tasks?: QuireBulkCreateTaskItem[];
+      asUser?: boolean;
     },
     options?: { compact?: Compact },
   ): Promise<Compact extends true ? QuireCompactRef : QuireTask> {
     const qs = options?.compact ? "?return=compact" : "";
     return this.fetch(`/task/${parentTaskOid}${qs}`, {
       method: "POST",
-      body: JSON.stringify(flattenCustomFields(body)),
+      body: JSON.stringify(flattenCreateItem(body)),
     }) as Promise<Compact extends true ? QuireCompactRef : QuireTask>;
   }
 
@@ -1307,6 +1407,8 @@ export class QuireClient {
       due?: string;
       start?: string;
       priority?: string;
+      // See createTask.
+      status?: number;
       tags?: string[];
       assignees?: string[];
       // Task followers (OID, ID, or email). Special values: `"me"` (current
@@ -1325,6 +1427,9 @@ export class QuireClient {
       partner?: string;
       sourceRef?: Record<string, unknown>;
       customFields?: Record<string, unknown>;
+      successors?: string[];
+      tasks?: QuireBulkCreateTaskItem[];
+      asUser?: boolean;
     },
     position: "before" | "after",
     options?: { compact?: Compact },
@@ -1335,7 +1440,7 @@ export class QuireClient {
       `/task/${siblingTaskOid}?${qs.toString()}`,
       {
         method: "POST",
-        body: JSON.stringify(flattenCustomFields(body)),
+        body: JSON.stringify(flattenCreateItem(body)),
       },
     ) as Promise<Compact extends true ? QuireCompactRef : QuireTask>;
   }
@@ -1391,6 +1496,8 @@ export class QuireClient {
       // coerceSuccessors in api_util.dart). `removeSuccessors: ["*"]` clears
       // every successor in one call — confirmed via T23 in
       // tests/quire_api/task.test.ts.
+      // `successors` replaces the whole list; `[]` clears it too.
+      successors?: string[];
       addSuccessors?: string[];
       removeSuccessors?: string[];
       // Built-in Estimate field — see createTask. null clears it (Oct 30
@@ -1428,6 +1535,8 @@ export class QuireClient {
       // rewrites this into top-level body keys before send — that's Quire's
       // wire format. See https://quire.io/dev/api/ → Update task.
       customFields?: Record<string, unknown>;
+      // `true` marks the update as the app's, not the authorizing user's.
+      asUser?: boolean;
     },
     options?: { compact?: Compact },
   ): Promise<Compact extends true ? QuireCompactRef : QuireTask> {
@@ -1582,7 +1691,7 @@ export class QuireClient {
     const qs = params.toString() ? `?${params.toString()}` : "";
     return this.fetch<Array<QuireTask>>(
       `/task/bulk-add/${projectOid}${qs}`,
-      { method: "POST", body: JSON.stringify(items.map(flattenBulkCreateItem)) },
+      { method: "POST", body: JSON.stringify(items.map(flattenCreateItem)) },
     );
   }
 
@@ -1605,7 +1714,7 @@ export class QuireClient {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.fetch<Array<QuireTask>>(
       `/task/bulk-add/${parentOid}${suffix}`,
-      { method: "POST", body: JSON.stringify(items.map(flattenBulkCreateItem)) },
+      { method: "POST", body: JSON.stringify(items.map(flattenCreateItem)) },
     );
   }
 
@@ -2060,7 +2169,14 @@ export class QuireClient {
 
   async createTag(
     projectOid: string,
-    body: { name: string; color?: string },
+    body: {
+      name: string;
+      color?: string;
+      // `true`: available across the projects of the project's organization,
+      // which takes the right to manage its tags (403). Default false:
+      // limited to the project. Change it later with updateTag.
+      global?: boolean;
+    },
   ): Promise<QuireTag> {
     return this.fetch<QuireTag>(`/tag/${projectOid}`, {
       method: "POST",
@@ -2093,6 +2209,16 @@ export class QuireClient {
     body: {
       name: string;
       description?: string;
+      // Unique among the owner's records of the same kind. One that is taken
+      // or invalid is no error: Quire picks another, so read `id` back.
+      id?: string;
+      // One of the icon names the API doc lists for this field, such as
+      // `icon-view-kanban` (400 otherwise); not an image URL.
+      image?: string;
+      // A palette code such as `37`; see resolveColor.
+      iconColor?: string;
+      // OID of an external team to share this sublist with.
+      partner?: string;
       // Dates only, e.g. `2026-11-02`; a time of day is 400.
       start?: string;
       due?: string;
@@ -2130,6 +2256,10 @@ export class QuireClient {
     body: {
       name?: string;
       description?: string;
+      // See createSublist.
+      id?: string;
+      image?: string;
+      iconColor?: string;
       // Dates only, e.g. `2026-11-02`; a time of day is 400.
       start?: string;
       due?: string;
@@ -2390,6 +2520,12 @@ export class QuireClient {
     body: {
       name: string;
       description?: string;
+      // See createSublist.
+      id?: string;
+      image?: string;
+      iconColor?: string;
+      // OID of an external team to share this document with.
+      partner?: string;
       // Jun 4 2026 — only valid when the owner is a project; other owner
       // types return 400. Same value grammar as createChat's `followers`.
       // Only these users, plus anyone @mentioned in `description`, follow
@@ -2421,6 +2557,10 @@ export class QuireClient {
     body: {
       name?: string;
       description?: string;
+      // See createSublist.
+      id?: string;
+      image?: string;
+      iconColor?: string;
       archived?: boolean;
       // Hide this record from guests and from the visitors of a public
       // project or of a share link (Oct 15 2026). A choice only while
@@ -2471,6 +2611,10 @@ export class QuireClient {
     body: {
       name: string;
       description?: string;
+      // See createSublist.
+      id?: string;
+      image?: string;
+      iconColor?: string;
       partner?: string;
       // Jun 4 2026 — user OID, ID, or email; also `"me"` / `"app"` (with the
       // `app|team` / `app|/path` syntaxes). Only these users follow the new
@@ -2512,6 +2656,10 @@ export class QuireClient {
     body: {
       name?: string;
       description?: string;
+      // See createSublist.
+      id?: string;
+      image?: string;
+      iconColor?: string;
       archived?: boolean;
       // Hide this record from guests and from the visitors of a public
       // project or of a share link (Oct 15 2026). A choice only while
@@ -2618,6 +2766,7 @@ export class QuireClient {
       description?: string;
       image?: string;
       iconColor?: string;
+      id?: string;
       archived?: boolean;
       // Hide this record from guests and from the visitors of a public
       // project or of a share link (Oct 15 2026). A choice only while
@@ -2998,6 +3147,57 @@ export class QuireClient {
     await this.fetch<void>(`/reminder/${reminderOid}`, { method: "DELETE" });
   }
 
+  // -----------------------------------------------------------------------
+  // Storage
+  //
+  // A key-value store for the app's own data, kept per authorization (the
+  // user's grant to the app): a refreshed access token sees the same data,
+  // and it is deleted once the authorization is revoked or expires. A value
+  // is any JSON value of at most 4 KiB (413 over it). The user's best plan
+  // caps the number of keys, from 15 on the Free plan: a new one over it is
+  // 402 with body `code` 469.
+  //
+  // Name keys with letters, digits, `-`, `_` and `.`. Quire keeps a character
+  // the URL has to encode, such as a space, percent-encoded: it is found
+  // again, but listStorage returns it encoded (`my%20key`). A `/` or `\` is
+  // rejected. `id` and `list` are reserved, and a name or prefix of only `.`
+  // or `..` can't be sent: a URL drops it.
+  // -----------------------------------------------------------------------
+
+  // The entries as one object, key to value: at most 20, by key ascending,
+  // without paging. With more, narrow it by `prefix`, matched literally. A
+  // prefix of just `id` isn't applied: Quire takes it for the by-ID form.
+  async listStorage(prefix?: string): Promise<Record<string, unknown>> {
+    const path = prefix
+      ? `/storage/list/${encodeURIComponent(prefix)}`
+      : "/storage/list";
+    return this.fetch<Record<string, unknown>>(path);
+  }
+
+  // 404 when nothing is stored under `name`.
+  async getStorage(name: string): Promise<unknown> {
+    return this.fetch<unknown>(`/storage/${encodeURIComponent(name)}`);
+  }
+
+  // Replaces any value already there. `null` deletes the key, as does an
+  // empty body, so a value that would go out as either by accident, such as
+  // `undefined` or `NaN`, throws here instead.
+  async setStorage(name: string, value: unknown): Promise<void> {
+    const json = JSON.stringify(value) as string | undefined;
+    if (json === undefined || (json === "null" && value !== null))
+      throw new Error("setStorage: value isn't JSON");
+    await this.fetch<void>(`/storage/${encodeURIComponent(name)}`, {
+      method: "PUT",
+      body: json,
+    });
+  }
+
+  // A key with nothing stored is a no-op.
+  async deleteStorage(name: string): Promise<void> {
+    await this.fetch<void>(`/storage/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -29,6 +29,8 @@ export interface ExchangeCodeOptions {
    * `code_challenge` sent in the authorize step is `base64url(sha256(code_verifier))`.
    */
   codeVerifier?: string;
+  /** Optional. Passed to `fetch`, as `RevokeTokenOptions.signal`. */
+  signal?: AbortSignal;
 }
 
 export interface RefreshTokensOptions {
@@ -36,6 +38,8 @@ export interface RefreshTokensOptions {
   clientId: string;
   clientSecret?: string;
   refreshToken: string;
+  /** Optional. Passed to `fetch`, as `RevokeTokenOptions.signal`. */
+  signal?: AbortSignal;
 }
 
 export interface RevokeTokenOptions {
@@ -91,6 +95,7 @@ export async function exchangeCode(
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(params),
+      signal: options.signal,
     },
   );
 
@@ -126,11 +131,15 @@ export async function refreshTokens(
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(params),
+      signal: options.signal,
     },
   );
 
   if (!res.ok) {
-    throw new QuireTokenRefreshError(res.status, await readOAuthError(res));
+    const oauthError = await readOAuthError(res);
+    // readOAuthError swallows an abort while it reads the body.
+    options.signal?.throwIfAborted();
+    throw new QuireTokenRefreshError(res.status, oauthError);
   }
 
   return parseTokenResponse(res);

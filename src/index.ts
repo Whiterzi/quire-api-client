@@ -18,6 +18,7 @@ export type {
   QuireFileDownloadOptions,
   QuireMyTasksFilter,
   QuireMyTasksScope,
+  QuireProjectListOptions,
   QuireReminderListOptions,
   QuireTaskListOptions,
   QuireTaskSearchParams,
@@ -35,6 +36,7 @@ export type {
 } from "./oauth.js";
 
 export {
+  QuireApiError,
   QuireAuthRevokedError,
   QuireTokenRefreshError,
   formatQuireError,

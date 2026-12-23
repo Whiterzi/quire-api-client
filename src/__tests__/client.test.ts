@@ -1,6 +1,7 @@
 import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from "vitest";
 import { QuireClient } from "../client.js";
 import {
+  QuireApiError,
   QuireAuthRevokedError,
   QuireTokenRefreshError,
 } from "../errors.js";
@@ -1478,5 +1479,342 @@ describe("downloadFile (Dec 9 2026)", () => {
   it("other endpoints still throw on 304", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 304 }));
     await expect(mkClient().getMe()).rejects.toThrow(/Quire API error 304/);
+  });
+});
+
+describe("API errors are QuireApiError", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("throws one with status, code and retryAfter", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: 429, message: "Slow down." }), {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "42" },
+      }),
+    );
+    const client = new QuireClient({ tokens: mkTokens(), apiServer });
+
+    const err = await client.getMe().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(QuireApiError);
+    expect(err).toMatchObject({ status: 429, code: 429, retryAfter: 42 });
+  });
+
+  it("keeps QuireAuthRevokedError for a 401 a refresh can't clear", async () => {
+    fetchMock.mockImplementation(async () => htmlResponse(401));
+    const client = new QuireClient({
+      tokens: mkTokens(),
+      apiServer,
+      refreshTokens: async () => mkTokens(),
+    });
+
+    const err = await client.getMe().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(QuireAuthRevokedError);
+    expect(err).not.toBeInstanceOf(QuireApiError);
+  });
+});
+
+describe("timeout", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // Like Node's fetch: pending until the signal aborts, then rejecting with
+  // its reason.
+  function hang(_url: string, init: RequestInit): Promise<Response> {
+    return new Promise((_resolve, reject) => {
+      if (init.signal!.aborted) reject(init.signal!.reason);
+      init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+    });
+  }
+
+  function signalOf(call: number): AbortSignal | null | undefined {
+    return (fetchMock.mock.calls[call]![1] as RequestInit).signal;
+  }
+
+  it("sends no signal by default", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ oid: "u1" }));
+    await new QuireClient({ tokens: mkTokens(), apiServer }).getMe();
+    expect(fetchMock.mock.calls[0]![1]).not.toHaveProperty("signal");
+  });
+
+  it("rejects with a TimeoutError when the response doesn't come", async () => {
+    fetchMock.mockImplementationOnce(hang);
+    const client = new QuireClient({ tokens: mkTokens(), apiServer, timeout: 100 });
+    await expect(client.getMe()).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("covers reading the body", async () => {
+    // Headers at once, then a body that never ends, tied to the signal as
+    // fetch ties it.
+    fetchMock.mockImplementationOnce(async (_url: string, init: RequestInit) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            init.signal!.addEventListener("abort", () =>
+              controller.error(init.signal!.reason),
+            );
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const client = new QuireClient({ tokens: mkTokens(), apiServer, timeout: 100 });
+    await expect(client.getMe()).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("covers the retry after a 401 with the same deadline", async () => {
+    fetchMock
+      .mockResolvedValueOnce(htmlResponse(401))
+      .mockImplementationOnce(hang);
+    const client = new QuireClient({
+      tokens: mkTokens(),
+      apiServer,
+      timeout: 100,
+      refreshTokens: async () => mkTokens(),
+    });
+
+    await expect(client.getMe()).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(signalOf(1)).toBe(signalOf(0));
+  });
+
+  it("covers onAuthRevoked", async () => {
+    fetchMock.mockImplementation(async () => htmlResponse(401));
+    const client = new QuireClient({
+      tokens: mkTokens(),
+      apiServer,
+      timeout: 100,
+      refreshTokens: async () => mkTokens(),
+      onAuthRevoked: () => new Promise(() => {}),
+    });
+    await expect(client.getMe()).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("covers the token refresh, whose tokens are kept if it ends later", async () => {
+    let finishRefresh!: (tokens: ReturnType<typeof mkTokens>) => void;
+    const onAuthRevoked = vi.fn();
+    const client = new QuireClient({
+      tokens: mkTokens(NEAR_EXPIRY),
+      apiServer,
+      timeout: 100,
+      refreshTokens: () => new Promise((resolve) => (finishRefresh = resolve)),
+      onAuthRevoked,
+    });
+
+    await expect(client.getMe()).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(onAuthRevoked).not.toHaveBeenCalled();
+
+    finishRefresh({ ...mkTokens(), accessToken: "new-access" });
+    await vi.waitFor(() => expect(client.getTokens().accessToken).toBe("new-access"));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ oid: "u1" }));
+    await client.getMe();
+    const { headers } = fetchMock.mock.calls[0]![1] as RequestInit;
+    expect(headers).toMatchObject({ Authorization: "Bearer new-access" });
+  });
+
+  it("throws from the constructor on a value that can't be a deadline", () => {
+    for (const timeout of [0, -1, 1.5, NaN, Infinity, 2 ** 31]) {
+      expect(
+        () => new QuireClient({ tokens: mkTokens(), apiServer, timeout }),
+      ).toThrow(RangeError);
+    }
+  });
+
+  it("gives each request a deadline of its own", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ oid: "u1" }));
+    const client = new QuireClient({ tokens: mkTokens(), apiServer, timeout: 1000 });
+    await client.getMe();
+    await client.getMe();
+    expect(signalOf(0)).toBeInstanceOf(AbortSignal);
+    expect(signalOf(1)).not.toBe(signalOf(0));
+  });
+});
+
+describe("parameters and endpoints the API doc has and the client lacked", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn().mockImplementation(async () => jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function mkClient(): QuireClient {
+    return new QuireClient({ tokens: mkTokens(), apiServer });
+  }
+
+  function lastCall(): [string, RequestInit] {
+    return fetchMock.mock.calls.at(-1)! as [string, RequestInit];
+  }
+
+  function lastBody(): unknown {
+    return JSON.parse(lastCall()[1].body as string);
+  }
+
+  it("listProjects / listProjectsByOrg send archived and add-task only when given", async () => {
+    const client = mkClient();
+
+    await client.listProjects();
+    expect(lastCall()[0]).toBe("https://quire.io/api/project/list");
+    await client.listProjects({ addTask: true });
+    expect(lastCall()[0]).toBe("https://quire.io/api/project/list?add-task=true");
+
+    await client.listProjectsByOrg("oid-o1");
+    expect(lastCall()[0]).toBe("https://quire.io/api/project/list/oid-o1");
+    await client.listProjectsByOrg("oid-o1", { archived: true, addTask: false });
+    expect(lastCall()[0]).toBe(
+      "https://quire.io/api/project/list/oid-o1?archived=true&add-task=false",
+    );
+  });
+
+  it("listUsers GETs /user/list", async () => {
+    await mkClient().listUsers();
+    expect(lastCall()[0]).toBe("https://quire.io/api/user/list");
+  });
+
+  it("task creates carry status, successors and asUser, and flatten nested tasks", async () => {
+    const client = mkClient();
+    const body = {
+      name: "T",
+      status: 50,
+      successors: ["#12"],
+      asUser: true,
+      customFields: { Points: 3 },
+      tasks: [
+        {
+          name: "A",
+          customFields: { Points: 1 },
+          tasks: [{ name: "B", customFields: { Points: 2 } }],
+        },
+      ],
+    };
+    const sent = {
+      name: "T",
+      status: 50,
+      successors: ["#12"],
+      asUser: true,
+      Points: 3,
+      tasks: [{ name: "A", Points: 1, tasks: [{ name: "B", Points: 2 }] }],
+    };
+
+    await client.createTask("oid-p1", body);
+    expect(lastBody()).toEqual(sent);
+    await client.createSubtask("oid-t1", body);
+    expect(lastBody()).toEqual(sent);
+    await client.createTaskRelative("oid-t1", body, "after");
+    expect(lastBody()).toEqual(sent);
+  });
+
+  it("updateTask carries successors and asUser", async () => {
+    await mkClient().updateTask("oid-t1", { successors: [], asUser: true });
+    expect(lastBody()).toEqual({ successors: [], asUser: true });
+  });
+
+  it("createTag carries global", async () => {
+    await mkClient().createTag("oid-p1", { name: "Later", global: true });
+    expect(lastBody()).toEqual({ name: "Later", global: true });
+  });
+
+  it("sublists, documents and chats take id, image and iconColor; updateInsight takes id", async () => {
+    const client = mkClient();
+    const fields = { id: "plan", image: "icon-view-kanban", iconColor: "37" };
+
+    await client.createSublist("project", "oid-p1", { name: "N", ...fields, partner: "oid-team" });
+    expect(lastBody()).toEqual({ name: "N", ...fields, partner: "oid-team" });
+    await client.updateSublist("oid-s1", fields);
+    expect(lastBody()).toEqual(fields);
+
+    await client.createDocument("project", "oid-p1", { name: "N", ...fields, partner: "oid-team" });
+    expect(lastBody()).toEqual({ name: "N", ...fields, partner: "oid-team" });
+    await client.updateDocument("oid-d1", fields);
+    expect(lastBody()).toEqual(fields);
+
+    await client.createChat("project", "oid-p1", { name: "N", ...fields });
+    expect(lastBody()).toEqual({ name: "N", ...fields });
+    await client.updateChat("oid-c1", fields);
+    expect(lastBody()).toEqual(fields);
+
+    await client.updateInsight("oid-i1", { id: "plan" });
+    expect(lastBody()).toEqual({ id: "plan" });
+  });
+});
+
+describe("storage", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn().mockImplementation(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function mkClient(): QuireClient {
+    return new QuireClient({ tokens: mkTokens(), apiServer });
+  }
+
+  function lastCall(): [string, RequestInit] {
+    return fetchMock.mock.calls.at(-1)! as [string, RequestInit];
+  }
+
+  it("listStorage GETs the entries, all or by prefix", async () => {
+    const entries = { "sync.a": 1, "sync.b": { on: true } };
+    fetchMock.mockImplementation(async () => jsonResponse(entries));
+
+    await expect(mkClient().listStorage()).resolves.toEqual(entries);
+    expect(lastCall()[0]).toBe("https://quire.io/api/storage/list");
+    await mkClient().listStorage("sync.");
+    expect(lastCall()[0]).toBe("https://quire.io/api/storage/list/sync.");
+  });
+
+  it("getStorage resolves to the value, its name percent-encoded", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(["a", 1]));
+    await expect(mkClient().getStorage("my key")).resolves.toEqual(["a", 1]);
+    expect(lastCall()[0]).toBe("https://quire.io/api/storage/my%20key");
+  });
+
+  it("setStorage PUTs the value as JSON, falsy ones too", async () => {
+    for (const value of [{ a: 1 }, "text", 0, false, "", null]) {
+      await expect(mkClient().setStorage("k", value)).resolves.toBeUndefined();
+      const [url, init] = lastCall();
+      expect(url).toBe("https://quire.io/api/storage/k");
+      expect(init.method).toBe("PUT");
+      expect(init.body).toBe(JSON.stringify(value));
+    }
+  });
+
+  it("setStorage rejects a value without JSON before any request", async () => {
+    for (const value of [undefined, NaN, new Date(NaN)]) {
+      await expect(mkClient().setStorage("k", value)).rejects.toThrow("setStorage");
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("deleteStorage DELETEs the key", async () => {
+    await expect(mkClient().deleteStorage("k")).resolves.toBeUndefined();
+    expect(lastCall()[0]).toBe("https://quire.io/api/storage/k");
+    expect(lastCall()[1].method).toBe("DELETE");
   });
 });

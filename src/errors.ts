@@ -232,6 +232,53 @@ function formatRetryAfter(retryAfter: string | null | undefined): string | null 
   return s ? `${m}m ${s}s` : `${m}m`;
 }
 
+// The delta-seconds form of Retry-After, the only one Quire sends, as a number.
+function retryAfterSeconds(retryAfter: string | null | undefined): number | undefined {
+  const trimmed = retryAfter?.trim();
+  return trimmed && /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : undefined;
+}
+
+// Thrown by QuireClient for any API response that isn't a success, except a
+// 401 that a token refresh can't clear (QuireAuthRevokedError). The message is
+// formatQuireError's; read `status` and `code` to tell failures apart
+// instead of matching on it.
+export class QuireApiError extends Error {
+  constructor(
+    message: string,
+    /** The HTTP status. */
+    public readonly status: number,
+    /**
+     * The `code` of Quire's JSON body: the status echoed, or a specific cause
+     * such as 469 (plan limit), 470 (subscription expired) or 471 (account
+     * blocked). Undefined when the body isn't Quire's JSON, e.g. an HTML page.
+     */
+    public readonly code?: number,
+    /** `Retry-After` in seconds, when the response has one. Quire sends it with every 429. */
+    public readonly retryAfter?: number,
+  ) {
+    super(message);
+    this.name = "QuireApiError";
+  }
+}
+
+export function quireApiError(
+  status: number,
+  body: string,
+  contentType: string | null,
+  path?: string,
+  retryAfter?: string | null,
+): QuireApiError {
+  const err = new QuireApiError(
+    formatQuireError(status, body, contentType, path, retryAfter),
+    status,
+    extractCode(body, contentType) ?? undefined,
+    retryAfterSeconds(retryAfter),
+  );
+  // Start the stack at the caller: error reports may keep only its top frames.
+  Error.captureStackTrace?.(err, quireApiError);
+  return err;
+}
+
 // Thrown by QuireClient when the user's Quire OAuth grant is gone — either
 // revoked by the user / admin, or expired past the refresh window. The
 // message is user-facing: it surfaces through CLI output / UI as-is, so

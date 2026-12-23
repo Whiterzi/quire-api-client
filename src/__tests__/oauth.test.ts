@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { refreshTokens, revokeToken } from "../oauth.js";
+import { exchangeCode, refreshTokens, revokeToken } from "../oauth.js";
 import { QuireTokenRefreshError } from "../errors.js";
 
 const options = {
@@ -205,5 +205,73 @@ describe("revokeToken", () => {
     controller.abort(reason);
 
     await expect(revoking).rejects.toBe(reason);
+  });
+});
+
+describe("exchangeCode / refreshTokens signal", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(
+        JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600 }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const exchangeOptions = {
+    apiServer: "https://quire.io",
+    clientId: "client",
+    code: "code",
+    redirectUri: "https://example.com/callback",
+  };
+
+  it("passes the signal to fetch", async () => {
+    const { signal } = new AbortController();
+
+    await exchangeCode({ ...exchangeOptions, signal });
+    await refreshTokens({ ...options, signal });
+
+    for (const [, init] of fetchMock.mock.calls as [string, RequestInit][]) {
+      expect(init.signal).toBe(signal);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshTokens rejects with the reason when aborted while reading an error body", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("timed out", "TimeoutError");
+    fetchMock.mockImplementation(async () =>
+      new Response(
+        new ReadableStream({
+          pull(stream) {
+            controller.abort(reason);
+            stream.error(reason);
+          },
+        }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    await expect(
+      refreshTokens({ ...options, signal: controller.signal }),
+    ).rejects.toBe(reason);
+  });
+
+  it("rejects with the signal's reason, not a QuireTokenRefreshError", async () => {
+    fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
+      init.signal!.throwIfAborted();
+    });
+    const reason = new DOMException("timed out", "TimeoutError");
+    const signal = AbortSignal.abort(reason);
+
+    await expect(exchangeCode({ ...exchangeOptions, signal })).rejects.toBe(reason);
+    await expect(refreshTokens({ ...options, signal })).rejects.toBe(reason);
   });
 });

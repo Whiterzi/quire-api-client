@@ -4,7 +4,7 @@
 
 Endpoints wrapped by [`QuireClient`](src/client.ts). Compare against the [Quire REST API docs](https://quire.io/dev/api/) to spot gaps.
 
-Generated from 131 client methods covering 137 endpoints across 26 sections.
+Generated from 136 client methods covering 143 endpoints across 27 sections.
 
 ## User
 
@@ -13,6 +13,7 @@ Generated from 131 client methods covering 137 endpoints across 26 sections.
 | `getMe` | `GET` | `/api/user/id/me` |
 | `getUserById` | `GET` | `/api/user/id/{userId}` |
 | `getUser` | `GET` | `/api/user/{userOid}` |
+| `listUsers` | `GET` | `/api/user/list` |
 
 ## Organizations
 
@@ -28,8 +29,8 @@ Generated from 131 client methods covering 137 endpoints across 26 sections.
 
 | Method | HTTP | Endpoint |
 |---|---|---|
-| `listProjects` | `GET` | `/api/project/list` |
-| `listProjectsByOrg` | `GET` | `/api/project/list/{orgOid}` |
+| `listProjects` | `GET` | `/api/project/list[?…]` |
+| `listProjectsByOrg` | `GET` | `/api/project/list/{orgOid}[?…]` |
 | `getProject` | `GET` | `/api/project/{projectOid}` |
 | `getProjectById` | `GET` | `/api/project/id/{projectId}` |
 | `listProjectMembers` | `GET` | `/api/user/list/project/{projectOid}` |
@@ -272,6 +273,16 @@ Generated from 131 client methods covering 137 endpoints across 26 sections.
 | `listTaskRemindersById` | `GET` | `/api/reminder/list/id/task/{projectId}/{taskId}[?…]` |
 | `updateReminder` | `PUT` | `/api/reminder/{reminderOid}` |
 | `deleteReminder` | `DELETE` | `/api/reminder/{reminderOid}` |
+
+## Storage
+
+| Method | HTTP | Endpoint |
+|---|---|---|
+| `listStorage` | `GET` | `/api/storage/list/{prefix}` |
+| `listStorage` | `GET` | `/api/storage/list` |
+| `getStorage` | `GET` | `/api/storage/{name}` |
+| `setStorage` | `PUT` | `/api/storage/{name}` |
+| `deleteStorage` | `DELETE` | `/api/storage/{name}` |
 
 ## OAuth helpers
 

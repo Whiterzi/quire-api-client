@@ -18,10 +18,10 @@ Requires Node.js 20+.
 
 | Module | Exports |
 |---|---|
-| `QuireClient` | Authenticated client covering tasks, projects, organizations, comments, chats, documents, insights, dashboards, reminders, partners, sublists, statuses, tags, custom fields, attachments, timelogs, approvals, undo. Auto-refreshes tokens via a caller-supplied callback. See [COVERAGE.md](COVERAGE.md) for the full per-endpoint table. |
+| `QuireClient` | Authenticated client covering tasks, projects, organizations, comments, chats, documents, insights, dashboards, reminders, partners, sublists, statuses, tags, custom fields, attachments, timelogs, approvals, undo, app storage. Auto-refreshes tokens via a caller-supplied callback. See [COVERAGE.md](COVERAGE.md) for the full per-endpoint table. |
 | `exchangeCode` / `refreshTokens` / `revokeToken` | Parametrized OAuth helpers. Supports both confidential clients (pass `clientSecret`) and public PKCE clients (pass `codeVerifier`). |
 | `formatQuireError` | Maps an HTTP error response into a short, user-readable string. Knows about Quire's quota / rate-limit / paid-plan signals. |
-| `QuireAuthRevokedError`, `QuireTokenRefreshError` | Typed errors thrown by `QuireClient` and the OAuth helpers. |
+| `QuireApiError`, `QuireAuthRevokedError`, `QuireTokenRefreshError` | Typed errors thrown by `QuireClient` and the OAuth helpers. |
 | `parseQuireUrl` | Parses a `quire.io` URL into a `{ kind, ... }` descriptor. |
 | `looksLikeOid` | Distinguishes a 24-char Quire OID from a slug / numeric id. |
 | `resolveColor`, `COLOR_TABLE`, `NAMED_COLORS` | Quire's fixed icon-color palette + friendly name lookup. |
@@ -119,7 +119,21 @@ await revokeToken({
 - **An access token** is revoked alone; the refresh token keeps working. A public PKCE client, which gets no refresh token, revokes its access token with `clientId` alone.
 - A user who authorizes your app again gets the same refresh token (unless the app's scopes changed in between). If your app serves several workspaces and the same Quire user signs in from more than one, they all hold that token, and revoking it signs out every one: revoke it only once none of them uses it.
 - It resolves for an unknown or already revoked token too, and throws on `401` when the client credentials don't match.
-- Pass `signal` to give up on the request, e.g. `signal: AbortSignal.timeout(10_000)`. An aborted signal rejects the call with its reason, here a `TimeoutError`.
+- Pass `signal` to give up on the request, e.g. `signal: AbortSignal.timeout(10_000)`. An aborted signal rejects the call with its reason, here a `TimeoutError`. `exchangeCode` and `refreshTokens` take one too.
+
+### Timeout
+
+By default a request may run as long as `fetch` lets it. Pass `timeout`, in milliseconds, to give up sooner:
+
+```ts
+const client = new QuireClient({ tokens, apiServer: "https://quire.io", timeout: 10_000 });
+```
+
+- The call rejects with a `TimeoutError` (a `DOMException`: check `err.name`), not a `QuireApiError`.
+- It counts the whole request: a token refresh, the retry after it, and reading the response. A method that sends several requests, such as `getMyTasks`, gives each its own.
+- File uploads and downloads count too: use a client without it for large files.
+- A write that timed out may still have gone through, so check before sending it again.
+- Your `refreshTokens` callback isn't cancelled, and the tokens it gets are still kept. To limit it as well, pass a `signal` to the `refreshTokens` helper.
 
 ### Logger
 
@@ -140,7 +154,7 @@ The logger interface is `{ error, info, debug?, warn? }` — any structural matc
 
 ## Search filters
 
-`searchTasks` (project), `searchTasksInOrganization`, and `searchTasksInFolder` all accept the same `QuireTaskSearchParams` shape. See the [interface in `src/client.ts`](src/client.ts#L98-L184) for the full field list and per-field JSDoc; this section covers the grammar shared across many fields.
+`searchTasks` (project), `searchTasksInOrganization`, and `searchTasksInFolder` all accept the same `QuireTaskSearchParams` shape. See the [interface in `src/client.ts`](src/client.ts#L112-L198) for the full field list and per-field JSDoc; this section covers the grammar shared across many fields.
 
 `createdBy` and `sourceRef` go out as `?created-by=` and `?source-ref=`, the names the API doc gives since Oct 30 2026. `sourceRef` takes a key of a task's `sourceRef` object and matches the tasks that have it, whatever its value.
 
@@ -309,7 +323,7 @@ await client.updateDocument(docOid, { private: false });   // guests can see it 
 
 ## Custom field values
 
-Task writes take custom-field values in `customFields`, keyed by the field's display name. Quire wants each one as a top-level key named after the field and rejects a key named `customFields` (`400 Not allowed: customFields`), so the client moves them up before it sends. That goes for `createTask`, `createSubtask`, `createTaskRelative` and `updateTask`, and for every item of `bulkCreateTasks` / `bulkCreateSubtasks` (nested `tasks` included) and `bulkUpdateTasks`.
+Task writes take custom-field values in `customFields`, keyed by the field's display name. Quire wants each one as a top-level key named after the field and rejects a key named `customFields` (`400 Not allowed: customFields`), so the client moves them up before it sends. That goes for `createTask`, `createSubtask`, `createTaskRelative` and `updateTask`, for the nested `tasks` of the three creates, and for every item of `bulkCreateTasks` / `bulkCreateSubtasks` (nested `tasks` included) and `bulkUpdateTasks`.
 
 ```ts
 await client.bulkCreateTasks(projectOid, [
@@ -420,13 +434,41 @@ const { emojis } = await client.getComment(commentOid);
 - `addCommentEmojis` on a missing or deleted comment is `404`; `removeCommentEmojis` is a silent no-op, like every delete.
 - The client doesn't validate emojis itself — the server's `400` names the one it rejected. It only refuses an empty list.
 
+## Storage
+
+A small key-value store for your app's own data, such as a sync cursor or a user's settings. It is kept per authorization: a refreshed access token sees the same data, and the data is deleted once the authorization is revoked or expires.
+
+```ts
+await client.setStorage("sync.cursor", { since: "2026-12-23T00:00:00Z" });
+await client.getStorage("sync.cursor");     // { since: "2026-12-23T00:00:00Z" }
+await client.listStorage("sync.");          // { "sync.cursor": { since: ... } }
+await client.deleteStorage("sync.cursor");
+```
+
+- A value is any JSON value of at most 4 KiB; a larger one is `413`. Setting `null` deletes the key; `undefined` and `NaN`, which have no JSON, throw.
+- `getStorage` throws `404` for a key with nothing stored; `deleteStorage` doesn't.
+- `listStorage` returns at most 20 entries, by key ascending, and has no paging: narrow it by prefix.
+- Name keys with letters, digits, `-`, `_` and `.`. One that a URL has to encode, such as a space, comes back percent-encoded in `listStorage`, and a `/` or `\` is rejected. `id` and `list` are reserved, and a name or prefix can't be just `.` or `..`.
+- The number of keys is limited by the user's plan, from 15 on the Free plan: a new key over it is `402` with body `code` 469.
+
 ## Errors
 
 | Class | Thrown when |
 |---|---|
 | `QuireAuthRevokedError` | The user's grant was revoked or expired past the refresh window. The caller should clear stored tokens and prompt the user to re-authorize. |
 | `QuireTokenRefreshError` | A token refresh failed. Carries the HTTP `status` and, when Quire's body is an OAuth error, its `oauthError` code. Only `invalid_grant` means the grant is dead: the client converts that to `QuireAuthRevokedError` automatically and calls `onAuthRevoked`. Anything else (5xx, `invalid_client`, `server_error`, a non-OAuth 4xx such as an HTML 403) is rethrown with the stored tokens kept, so callers may retry. A custom `refreshTokens` callback should pass the `error` code too: one that throws without it never revokes. |
-| `Error` (with formatted message) | Any other Quire API failure — body is run through `formatQuireError` so it stays compact and consumer-friendly. |
+| `QuireApiError` | Any other failure of a `QuireClient` call that Quire answered. Carries the HTTP `status`, the `code` of Quire's JSON body (undefined when the body isn't one) and `retryAfter`, the `Retry-After` header in seconds. The body is run through `formatQuireError` for the `message`, so it stays compact and consumer-friendly. |
+| `Error` | `exchangeCode` or `revokeToken` failed; the message gives the HTTP status. |
+
+```ts
+try {
+  await client.createTask(projectOid, { name: "Design" });
+} catch (err) {
+  if (err instanceof QuireApiError && err.status === 429)
+    await sleep((err.retryAfter ?? 60) * 1000);
+  else throw err;
+}
+```
 
 Since the Sep 21 2026 server release the HTTP status carries the category and the JSON body's `code` the specific cause. `formatQuireError` maps them to distinct messages, because the recovery differs:
 
